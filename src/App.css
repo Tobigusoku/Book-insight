@@ -29,6 +29,7 @@
 
 .book-form-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
 }
 
@@ -59,6 +60,38 @@
 .registration-status button[aria-pressed="true"] {
   background: #284238;
   color: #fff;
+}
+
+.manual-entry {
+  display: grid;
+  gap: 0.5rem;
+  width: min(100%, 30rem);
+  margin: 1.5rem auto 0;
+  text-align: left;
+}
+
+.manual-entry h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1.25rem;
+}
+
+.manual-entry input,
+.manual-entry textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.75rem;
+  font: inherit;
+}
+
+.manual-entry textarea {
+  min-height: 6rem;
+  resize: vertical;
+}
+
+.manual-entry > button {
+  justify-self: start;
+  padding: 0.5rem 1rem;
+  font: inherit;
 }
 
 .search-results {
@@ -108,8 +141,35 @@
   overflow-wrap: anywhere;
 }
 
+.search-results li > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .search-results p {
   margin: 0.25rem 0 0;
+}
+
+.search-results .book-publisher {
+  color: #555;
+  font-size: 0.875rem;
+}
+
+.candidate-registration {
+  grid-column: 1 / -1;
+  margin-left: 4.25rem;
+}
+
+.candidate-registration label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.candidate-registration input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.5rem;
+  font: inherit;
 }
 
 .search-loading {
@@ -249,6 +309,10 @@
 @media (max-width: 480px) {
   .book-details {
     padding-left: 0;
+  }
+
+  .candidate-registration {
+    margin-left: 0;
   }
 }
 
