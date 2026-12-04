@@ -2,6 +2,16 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import App from './App'
 
+// jsdomでdialogの開閉を再現する。フォーカス制御は実ブラウザで確認する。
+HTMLDialogElement.prototype.showModal = function () {
+  this.setAttribute('open', '')
+}
+
+HTMLDialogElement.prototype.close = function () {
+  this.removeAttribute('open')
+  this.dispatchEvent(new Event('close'))
+}
+
 describe('App', () => {
   let apiBooks
   let nextId
@@ -25,8 +35,18 @@ describe('App', () => {
     return view
   }
 
-  const renderManualApp = async () => {
+  const openRegistration = () => {
+    fireEvent.click(screen.getByRole('button', { name: '本を追加' }))
+  }
+
+  const renderRegistrationApp = async () => {
     const view = await renderApp()
+    openRegistration()
+    return view
+  }
+
+  const renderManualApp = async () => {
+    const view = await renderRegistrationApp()
     fireEvent.click(screen.getByRole('button', { name: '手入力で登録' }))
     return view
   }
@@ -85,6 +105,23 @@ describe('App', () => {
     await renderApp()
 
     expect(screen.getByRole('heading', { name: 'Book Insight' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: '検索するタイトル' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '本を追加' })).toBeEnabled()
+  })
+
+  test('追加画面を開閉でき、閉じて開き直しても入力を保つ', async () => {
+    await renderRegistrationApp()
+    const dialog = screen.getByRole('dialog', { name: '本を追加' })
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
+    expect(document.body.style.overflow).toBe('hidden')
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '追加画面を閉じる' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(document.body.style.overflow).toBe('')
+
+    openRegistration()
+    expect(screen.getByRole('textbox', { name: '検索するタイトル' })).toHaveValue('雪国')
   })
 
   test('一覧は読了を初期表示し、積読との間で切り替える', async () => {
@@ -194,9 +231,11 @@ describe('App', () => {
 
   test('APIサーバー再起動後の追加で古い本とIDが重なっても一覧を同期する', async () => {
     seedBooks([{ id: 1, title: '古い本', author: '著者A', status: 'unread', memo: '' }])
-    const { unmount } = await renderManualApp()
+    const { unmount } = await renderApp()
     showBooks('積読')
     openBook('古い本')
+    openRegistration()
+    fireEvent.click(screen.getByRole('button', { name: '手入力で登録' }))
 
     seedBooks([])
     fireEvent.change(screen.getByRole('textbox', { name: '本のタイトル' }), { target: { value: '新しい本' } })
@@ -354,6 +393,8 @@ describe('App', () => {
       readDate: { precision: 'day', value: '2024-06-01' },
       memo: '',
     })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    openRegistration()
     expect(within(screen.getByRole('group', { name: '登録時の状態' })).getByRole('button', { name: '積読' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.queryByRole('form', { name: '新しい本の読了記録' })).not.toBeInTheDocument()
 
@@ -433,6 +474,7 @@ describe('App', () => {
     fireEvent.change(authorInput, { target: { value: '宮沢賢治' } })
     fireEvent.click(addButton)
     await screen.findByText('銀河鉄道の夜 / 宮沢賢治')
+    openRegistration()
     fireEvent.click(screen.getByRole('button', { name: '手入力で登録' }))
     const nextTitleInput = screen.getByRole('textbox', { name: '本のタイトル' })
     const nextAuthorInput = screen.getByRole('textbox', { name: '著者' })
@@ -461,6 +503,7 @@ describe('App', () => {
     fireEvent.change(authorInput, { target: { value: '宮沢賢治' } })
     fireEvent.click(addButton)
     await screen.findByText('銀河鉄道の夜 / 宮沢賢治')
+    openRegistration()
     fireEvent.click(screen.getByRole('button', { name: '手入力で登録' }))
     fireEvent.change(screen.getByRole('textbox', { name: '本のタイトル' }), { target: { value: 'こころ' } })
     fireEvent.change(screen.getByRole('textbox', { name: '著者' }), { target: { value: '夏目漱石' } })
@@ -478,6 +521,7 @@ describe('App', () => {
     expect(apiBooks.map((book) => book.status))
       .toEqual(['unread', 'unread'])
 
+    openRegistration()
     fireEvent.click(screen.getByRole('button', { name: '手入力で登録' }))
     const restoredTitleInput = screen.getByRole('textbox', { name: '本のタイトル' })
     const restoredAuthorInput = screen.getByRole('textbox', { name: '著者' })
@@ -908,7 +952,7 @@ describe('App', () => {
           </item></channel>
         </rss>`,
     })
-    await renderApp()
+    await renderRegistrationApp()
 
     const titleInput = screen.getByRole('textbox', { name: '検索するタイトル' })
     fireEvent.change(titleInput, { target: { value: '成瀬は天下を取りにいく' } })
@@ -951,7 +995,7 @@ describe('App', () => {
           </channel>
         </rss>`,
     })
-    await renderApp()
+    await renderRegistrationApp()
 
     fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: 'ペスト' } })
     fireEvent.change(screen.getByRole('textbox', { name: '検索する著者（任意）' }), { target: { value: 'カミュ' } })
@@ -974,7 +1018,7 @@ describe('App', () => {
       ok: true,
       text: async () => '<rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcndl="http://ndl.go.jp/dcndl/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><channel><item><title>雪国</title><guid>book-1</guid><dc:creator>川端康成</dc:creator><dc:identifier xsi:type="dcndl:ISBN">9784101001012</dc:identifier></item></channel></rss>',
     })
-    await renderApp()
+    await renderRegistrationApp()
     fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
     fireEvent.click(screen.getByRole('button', { name: '検索' }))
     await screen.findByRole('button', { name: '雪国を追加' })
@@ -995,7 +1039,7 @@ describe('App', () => {
       ok: true,
       text: async () => '<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><item><title>雪国</title><guid>book-1</guid><dc:creator>川端康成</dc:creator></item></channel></rss>',
     })
-    await renderApp()
+    await renderRegistrationApp()
     fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
     fireEvent.click(screen.getByRole('button', { name: '検索' }))
     const addButton = await screen.findByRole('button', { name: '雪国を追加' })
@@ -1027,7 +1071,7 @@ describe('App', () => {
           </item></channel>
         </rss>`,
     })
-    await renderApp()
+    await renderRegistrationApp()
 
     fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
     fireEvent.click(screen.getByRole('button', { name: '検索' }))
@@ -1061,7 +1105,7 @@ describe('App', () => {
           </item></channel>
         </rss>`,
     })
-    const { unmount } = await renderApp()
+    const { unmount } = await renderRegistrationApp()
 
     fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
     fireEvent.click(screen.getByRole('button', { name: '検索' }))
@@ -1094,7 +1138,7 @@ describe('App', () => {
           </item></channel>
         </rss>`,
     })
-    await renderApp()
+    await renderRegistrationApp()
 
     fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
     fireEvent.click(screen.getByRole('button', { name: '検索' }))
@@ -1114,7 +1158,7 @@ describe('App', () => {
       ok: true,
       text: async () => '<rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcndl="http://ndl.go.jp/dcndl/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><channel><item><title>雪国</title><guid>book-1</guid><dc:identifier xsi:type="dcndl:ISBN">9784101001012</dc:identifier></item></channel></rss>',
     })
-    await renderApp()
+    await renderRegistrationApp()
     fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
     fireEvent.click(screen.getByRole('button', { name: '検索' }))
     fireEvent.click(await screen.findByRole('button', { name: '雪国を追加' }))
@@ -1133,7 +1177,7 @@ describe('App', () => {
       ok: true,
       text: async () => '<rss><channel><item><title>ペスト</title><guid>book-1</guid></item></channel></rss>',
     })
-    await renderApp()
+    await renderRegistrationApp()
     fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: 'ペスト' } })
     fireEvent.click(screen.getByRole('button', { name: '検索' }))
     await screen.findByRole('button', { name: 'ペストを追加' })
@@ -1145,7 +1189,7 @@ describe('App', () => {
   test('検索中はスピナーと状態を表示し、結果が届いたら消す', async () => {
     let resolveSearch
     searchFetch.mockImplementation(() => new Promise((resolve) => { resolveSearch = resolve }))
-    await renderApp()
+    await renderRegistrationApp()
 
     fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
     fireEvent.click(screen.getByRole('button', { name: '検索' }))
@@ -1170,14 +1214,14 @@ describe('App', () => {
           <item><title>雪国</title><guid>exact</guid></item>
         </channel></rss>`,
     })
-    await renderApp()
+    await renderRegistrationApp()
 
     fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), {
       target: { value: '雪国' },
     })
     fireEvent.click(screen.getByRole('button', { name: '検索' }))
 
-    const results = await screen.findAllByRole('button', { name: /を追加$/ })
+    const results = await within(screen.getByRole('dialog', { name: '本を追加' })).findAllByRole('button', { name: /を追加$/ })
     expect(results.map((button) => button.getAttribute('aria-label')))
       .toEqual(['雪国を追加', '雪国の文学を追加'])
   })
@@ -1193,14 +1237,14 @@ describe('App', () => {
           <item><title>何者</title><guid>exact</guid></item>
         </channel></rss>`,
     })
-    await renderApp()
+    await renderRegistrationApp()
 
     fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), {
       target: { value: '何者' },
     })
     fireEvent.click(screen.getByRole('button', { name: '検索' }))
 
-    const results = await screen.findAllByRole('button', { name: /を追加$/ })
+    const results = await within(screen.getByRole('dialog', { name: '本を追加' })).findAllByRole('button', { name: /を追加$/ })
     expect(results.map((button) => button.getAttribute('aria-label')))
       .toEqual(['何者を追加', '何者になるを追加', '彼は何者だったのかを追加', 'あなたは何者かを追加'])
     expect(new URL(fetchMock.mock.calls[0][0]).searchParams.get('cnt')).toBe('200')
@@ -1212,7 +1256,7 @@ describe('App', () => {
       ok: true,
       text: async () => '<rss><channel><item><title>ペスト</title><guid>book-1</guid></item></channel></rss>',
     })
-    await renderApp()
+    await renderRegistrationApp()
 
     fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: 'ペスト' } })
     fireEvent.change(screen.getByRole('textbox', { name: '検索する著者（任意）' }), { target: { value: ' カミュ ' } })
@@ -1229,7 +1273,7 @@ describe('App', () => {
       ok: true,
       text: async () => '<rss><channel></channel></rss>',
     })
-    await renderApp()
+    await renderRegistrationApp()
 
     fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
     fireEvent.change(screen.getByRole('textbox', { name: '検索する著者（任意）' }), { target: { value: '   ' } })
@@ -1241,7 +1285,7 @@ describe('App', () => {
 
   test('検索に失敗したらエラーを表示する', async () => {
     searchFetch.mockRejectedValue(new Error('Network error'))
-    await renderApp()
+    await renderRegistrationApp()
 
     fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), {
       target: { value: '銀河鉄道' },
@@ -1253,7 +1297,7 @@ describe('App', () => {
 
   test('一覧取得に失敗したら再試行できる', async () => {
     failingMethod = 'GET'
-    await renderApp()
+    await renderRegistrationApp()
 
     expect(screen.getByRole('alert')).toHaveTextContent('記録を読み込めませんでした')
     fireEvent.click(screen.getByRole('button', { name: '手入力で登録' }))
