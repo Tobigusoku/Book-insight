@@ -68,6 +68,17 @@
   margin: 0;
 }
 
+.registration-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.registration-fields:disabled {
+  opacity: 0.65;
+}
+
 .dialog-close {
   flex: none;
   width: 44px;
@@ -84,7 +95,7 @@
 
 .book-form-actions > button:first-child,
 .manual-entry > button,
-.book-edit-actions > button[type="submit"] {
+.book-edit-actions > button:first-child {
   background: var(--color-accent);
   border-color: var(--color-accent);
   color: var(--color-on-accent);
@@ -92,7 +103,7 @@
 
 .book-form-actions > button:first-child:hover:not(:disabled),
 .manual-entry > button:hover:not(:disabled),
-.book-edit-actions > button[type="submit"]:hover:not(:disabled) {
+.book-edit-actions > button:first-child:hover:not(:disabled) {
   background: var(--color-text);
 }
 
@@ -309,6 +320,7 @@
   padding: 0.25rem;
   border-radius: var(--radius-button);
   background: var(--color-hover);
+  margin-bottom: 1rem;
 }
 
 .book-list .book-list-filters button {

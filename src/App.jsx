@@ -175,6 +175,7 @@ function App() {
   const [bookFilter, setBookFilter] = useState('read')
   const [bookStatus, setBookStatus] = useState('loading')
   const [bookError, setBookError] = useState('')
+  const [registrationError, setRegistrationError] = useState('')
   const [saving, setSaving] = useState(false)
   const [reloadBooks, setReloadBooks] = useState(0)
   const latestSearch = useRef(0)
@@ -316,9 +317,10 @@ function App() {
     }
 
     setSaving(true)
-    setBookError('')
+    setRegistrationError('')
     try {
       const newBook = await createBook(input)
+      setBookError('')
       setBookFilter(newBook.status)
       setBooks([])
       setBookStatus('loading')
@@ -347,7 +349,7 @@ function App() {
       }
       setRegistrationOpen(false)
     } catch {
-      setBookError('登録できませんでした。もう一度お試しください')
+      setRegistrationError('登録できませんでした。もう一度お試しください')
     } finally {
       setSaving(false)
     }
@@ -430,7 +432,6 @@ function App() {
           }}>再読み込み</button>
         </div>
       )}
-      {bookError && bookStatus !== 'error' && <p role="alert">{bookError}</p>}
     </>
   )
 
@@ -438,7 +439,10 @@ function App() {
     <main className="app">
       <header className="app-header">
         <h1>Book Insight</h1>
-        <button className="add-book-button" type="button" aria-label="本を追加" disabled={saving} onClick={() => setRegistrationOpen(true)}>
+        <button className="add-book-button" type="button" aria-label="本を追加" disabled={saving} onClick={() => {
+          setRegistrationError('')
+          setRegistrationOpen(true)
+        }}>
           <span aria-hidden="true">＋</span> 追加
         </button>
       </header>
@@ -455,135 +459,138 @@ function App() {
           <button className="dialog-close" type="button" aria-label="追加画面を閉じる" disabled={saving} onClick={() => setRegistrationOpen(false)}>×</button>
         </div>
         {registrationOpen && bookFeedback}
+        {registrationError && <p role="alert">{registrationError}</p>}
 
-        <div className="book-form">
-          <label htmlFor="search-title">検索するタイトル</label>
-          <input
-            id="search-title"
-            type="text"
-            value={searchTitle}
-            onChange={updateSearchTitle}
-          />
-          <label htmlFor="search-author">検索する著者（任意）</label>
-          <input
-            id="search-author"
-            type="text"
-            value={searchAuthor}
-            onChange={updateSearchAuthor}
-          />
-          <span>追加する状態</span>
-          <div className="registration-status" role="group" aria-label="登録時の状態">
-            <button type="button" aria-pressed={registrationStatus === 'unread'} onClick={() => {
-              setRegistrationStatus('unread')
-              setRegisteringBookKey(null)
-            }}>
-              積読
-            </button>
-            <button type="button" aria-pressed={registrationStatus === 'read'} onClick={() => {
-              setRegistrationStatus('read')
-              setRegisteringBookKey(null)
-            }}>
-              読了
-            </button>
+        <fieldset className="registration-fields" disabled={saving}>
+          <div className="book-form">
+            <label htmlFor="search-title">検索するタイトル</label>
+            <input
+              id="search-title"
+              type="text"
+              value={searchTitle}
+              onChange={updateSearchTitle}
+            />
+            <label htmlFor="search-author">検索する著者（任意）</label>
+            <input
+              id="search-author"
+              type="text"
+              value={searchAuthor}
+              onChange={updateSearchAuthor}
+            />
+            <span>追加する状態</span>
+            <div className="registration-status" role="group" aria-label="登録時の状態">
+              <button type="button" aria-pressed={registrationStatus === 'unread'} onClick={() => {
+                setRegistrationStatus('unread')
+                setRegisteringBookKey(null)
+              }}>
+                積読
+              </button>
+              <button type="button" aria-pressed={registrationStatus === 'read'} onClick={() => {
+                setRegistrationStatus('read')
+                setRegisteringBookKey(null)
+              }}>
+                読了
+              </button>
+            </div>
+            <div className="book-form-actions">
+              <button type="button" onClick={searchBooks} disabled={!searchTitle.trim() || searchStatus === 'loading'}>
+                検索
+              </button>
+              <button type="button" onClick={() => {
+                if (manualEntryOpen) setManualEntryOpen(false)
+                else startManualEntry()
+              }} aria-expanded={manualEntryOpen}>手入力で登録</button>
+            </div>
           </div>
-          <div className="book-form-actions">
-            <button type="button" onClick={searchBooks} disabled={!searchTitle.trim() || searchStatus === 'loading'}>
-              検索
-            </button>
-            <button type="button" onClick={() => {
-              if (manualEntryOpen) setManualEntryOpen(false)
-              else startManualEntry()
-            }} aria-expanded={manualEntryOpen}>手入力で登録</button>
-          </div>
-        </div>
 
-        {manualEntryOpen && (
-          <section className="manual-entry" aria-label="手入力で登録">
-            <h2>手入力で登録</h2>
-            <label htmlFor="book-title">本のタイトル</label>
-            <input id="book-title" type="text" value={title} onChange={(event) => setTitle(event.target.value)} />
-            <label htmlFor="book-author">著者</label>
-            <input id="book-author" type="text" value={author} onChange={(event) => setAuthor(event.target.value)} />
-            {registrationStatus === 'unread' ? (
-              <>
-                <label htmlFor="unread-memo">メモ（任意）</label>
-                <textarea id="unread-memo" value={unreadMemo} onChange={(event) => setUnreadMemo(event.target.value)} />
-                <button type="button" onClick={() => addBook({ title, author }, null, unreadMemo)} disabled={!title.trim() || !author.trim() || saving || bookStatus !== 'ready'}>追加</button>
-              </>
-            ) : (
-              <ReadBookForm
-                book={{ title, status: 'unread' }}
-                onSave={(_id, details) => addBook({ title, author }, details)}
-                onCancel={() => setRegistrationStatus('unread')}
-                isNew
-                canSave={Boolean(title.trim() && author.trim() && !saving && bookStatus === 'ready')}
-              />
-            )}
-          </section>
-        )}
+          {manualEntryOpen && (
+            <section className="manual-entry" aria-label="手入力で登録">
+              <h2>手入力で登録</h2>
+              <label htmlFor="book-title">本のタイトル</label>
+              <input id="book-title" type="text" value={title} onChange={(event) => setTitle(event.target.value)} />
+              <label htmlFor="book-author">著者</label>
+              <input id="book-author" type="text" value={author} onChange={(event) => setAuthor(event.target.value)} />
+              {registrationStatus === 'unread' ? (
+                <>
+                  <label htmlFor="unread-memo">メモ（任意）</label>
+                  <textarea id="unread-memo" value={unreadMemo} onChange={(event) => setUnreadMemo(event.target.value)} />
+                  <button type="button" onClick={() => addBook({ title, author }, null, unreadMemo)} disabled={!title.trim() || !author.trim() || saving || bookStatus !== 'ready'}>追加</button>
+                </>
+              ) : (
+                <ReadBookForm
+                  book={{ title, status: 'unread' }}
+                  onSave={(_id, details) => addBook({ title, author }, details)}
+                  onCancel={() => setRegistrationStatus('unread')}
+                  isNew
+                  canSave={Boolean(title.trim() && author.trim() && !saving && bookStatus === 'ready')}
+                />
+              )}
+            </section>
+          )}
 
-        {searchStatus !== 'idle' && (
-          <section className="search-results" aria-label="検索結果">
-            <h2>検索結果</h2>
-            {searchStatus === 'loading' && (
-              <p className="search-loading" role="status">
-                <span className="search-spinner" aria-hidden="true" />
-                検索中...
-              </p>
-            )}
-            {searchStatus === 'empty' && <p role="status">候補が見つかりませんでした</p>}
-            {searchStatus === 'error' && <p role="alert">検索できませんでした。もう一度お試しください</p>}
-            {searchStatus === 'success' && (
-              <ul>
-                {searchResults.map((book) => (
-                  <li key={book.key}>
-                    <BookCover book={book} />
-                    <div>
-                      <h3>{book.title}</h3>
-                      {book.author && <p>{book.author}</p>}
-                      {book.publisher && <p className="book-publisher">{book.publisher}</p>}
-                    </div>
-                    <button type="button" disabled={saving || bookStatus !== 'ready'} onClick={() => {
-                      if (!book.author || registrationStatus === 'read') {
-                        setRegisteringBookKey(book.key)
-                        setCandidateAuthor('')
-                      } else {
-                        addBook(book)
-                      }
-                    }} aria-label={`${book.title}${book.publisher ? `（${book.publisher}）` : ''}を追加`}>
-                      追加
-                    </button>
-                    {registeringBookKey === book.key && (
-                      <div className="candidate-registration">
-                        {!book.author && (
-                          <label>
-                            著者
-                            <input type="text" value={candidateAuthor} onChange={(event) => setCandidateAuthor(event.target.value)} />
-                          </label>
-                        )}
-                        {registrationStatus === 'read' ? (
-                          <ReadBookForm
-                            book={{ ...book, status: 'unread' }}
-                            onSave={(_id, details) => addBook({ ...book, author: book.author || candidateAuthor }, details)}
-                            onCancel={() => setRegisteringBookKey(null)}
-                            isNew
-                            canSave={Boolean((book.author || candidateAuthor.trim()) && !saving && bookStatus === 'ready')}
-                          />
-                        ) : (
-                          <div className="book-edit-actions">
-                            <button type="button" onClick={() => addBook({ ...book, author: candidateAuthor })} disabled={!candidateAuthor.trim() || saving || bookStatus !== 'ready'}>追加</button>
-                            <button type="button" onClick={() => setRegisteringBookKey(null)} disabled={saving}>キャンセル</button>
-                          </div>
-                        )}
+          {searchStatus !== 'idle' && (
+            <section className="search-results" aria-label="検索結果">
+              <h2>検索結果</h2>
+              {searchStatus === 'loading' && (
+                <p className="search-loading" role="status">
+                  <span className="search-spinner" aria-hidden="true" />
+                  検索中...
+                </p>
+              )}
+              {searchStatus === 'empty' && <p role="status">候補が見つかりませんでした</p>}
+              {searchStatus === 'error' && <p role="alert">検索できませんでした。もう一度お試しください</p>}
+              {searchStatus === 'success' && (
+                <ul>
+                  {searchResults.map((book) => (
+                    <li key={book.key}>
+                      <BookCover book={book} />
+                      <div>
+                        <h3>{book.title}</h3>
+                        {book.author && <p>{book.author}</p>}
+                        {book.publisher && <p className="book-publisher">{book.publisher}</p>}
                       </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
+                      <button type="button" disabled={saving || bookStatus !== 'ready'} onClick={() => {
+                        if (!book.author || registrationStatus === 'read') {
+                          setRegisteringBookKey(book.key)
+                          setCandidateAuthor('')
+                        } else {
+                          addBook(book)
+                        }
+                      }} aria-label={`${book.title}${book.publisher ? `（${book.publisher}）` : ''}を追加`}>
+                        追加
+                      </button>
+                      {registeringBookKey === book.key && (
+                        <div className="candidate-registration">
+                          {!book.author && (
+                            <label>
+                              著者
+                              <input type="text" value={candidateAuthor} onChange={(event) => setCandidateAuthor(event.target.value)} />
+                            </label>
+                          )}
+                          {registrationStatus === 'read' ? (
+                            <ReadBookForm
+                              book={{ ...book, status: 'unread' }}
+                              onSave={(_id, details) => addBook({ ...book, author: book.author || candidateAuthor }, details)}
+                              onCancel={() => setRegisteringBookKey(null)}
+                              isNew
+                              canSave={Boolean((book.author || candidateAuthor.trim()) && !saving && bookStatus === 'ready')}
+                            />
+                          ) : (
+                            <div className="book-edit-actions">
+                              <button type="button" onClick={() => addBook({ ...book, author: candidateAuthor })} disabled={!candidateAuthor.trim() || saving || bookStatus !== 'ready'}>追加</button>
+                              <button type="button" onClick={() => setRegisteringBookKey(null)} disabled={saving}>キャンセル</button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
 
+        </fieldset>
       </dialog>
 
       <section className="book-list">
@@ -593,6 +600,7 @@ function App() {
           <button type="button" aria-pressed={bookFilter === 'unread'} onClick={() => setBookFilter('unread')}>積読</button>
         </div>
         {!registrationOpen && bookFeedback}
+        {!registrationOpen && bookError && bookStatus !== 'error' && <p role="alert">{bookError}</p>}
         {bookStatus === 'ready' && visibleBooks.length === 0 && <p>表示する本がありません</p>}
         <ul>
           {visibleBooks.map((book) => (

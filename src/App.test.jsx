@@ -1327,6 +1327,75 @@ describe('App', () => {
     expect(localStorage.getItem('book-insight-books')).toBeNull()
   })
 
+  test('登録エラーは閉じた後の一覧に表示せず、開き直した入力を保つ', async () => {
+    await renderManualApp()
+    fireEvent.change(screen.getByRole('textbox', { name: '本のタイトル' }), { target: { value: '雪国' } })
+    fireEvent.change(screen.getByRole('textbox', { name: '著者' }), { target: { value: '川端康成' } })
+    failingMethod = 'POST'
+    fireEvent.click(screen.getByRole('button', { name: '追加', exact: true }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('登録できませんでした')
+
+    fireEvent.click(screen.getByRole('button', { name: '追加画面を閉じる' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    openRegistration()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '本のタイトル' })).toHaveValue('雪国')
+  })
+
+  test('一覧の削除エラーは追加画面に表示せず、一覧へ戻ると確認できる', async () => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'read', rating: 3, readDate: null }])
+    await renderApp()
+    openBook('雪国')
+    failingMethod = 'DELETE'
+    fireEvent.click(screen.getByRole('button', { name: '削除', exact: true }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('削除できませんでした')
+
+    openRegistration()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '追加画面を閉じる' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('削除できませんでした')
+  })
+
+  test('保存中は追加画面の入力・切替・閉じる操作を抑止し、失敗後は読了入力を保つ', async () => {
+    await renderManualApp()
+    fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
+    fireEvent.change(screen.getByRole('textbox', { name: '本のタイトル' }), { target: { value: '雪国' } })
+    fireEvent.change(screen.getByRole('textbox', { name: '著者' }), { target: { value: '川端康成' } })
+    const status = within(screen.getByRole('group', { name: '登録時の状態' }))
+    fireEvent.click(status.getByRole('button', { name: '読了' }))
+    const form = screen.getByRole('form', { name: '新しい本の読了記録' })
+    fireEvent.change(within(form).getByRole('combobox', { name: '評価' }), { target: { value: '5' } })
+    fireEvent.change(within(form).getByRole('textbox', { name: '感想・メモ（任意）' }), { target: { value: '保存したいメモ' } })
+    let rejectPost
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPost = reject }))
+    fireEvent.click(within(form).getByRole('button', { name: '追加', exact: true }))
+
+    expect(status.getByRole('button', { name: '積読' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '検索', exact: true })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '手入力で登録', exact: true })).toBeDisabled()
+    expect(screen.getByRole('textbox', { name: '検索するタイトル' })).toBeDisabled()
+    expect(within(form).getByRole('combobox', { name: '評価' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '追加画面を閉じる' })).toBeDisabled()
+    const dialog = screen.getByRole('dialog', { name: '本を追加' })
+    const savingCancel = new Event('cancel', { cancelable: true })
+    fireEvent(dialog, savingCancel)
+    expect(savingCancel.defaultPrevented).toBe(true)
+    expect(dialog).toHaveAttribute('open')
+
+    rejectPost(new Error('Temporary failure'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('登録できませんでした')
+    expect(status.getByRole('button', { name: '積読' })).toBeEnabled()
+    expect(within(form).getByRole('combobox', { name: '評価' })).toHaveValue('5')
+    expect(within(form).getByRole('textbox', { name: '感想・メモ（任意）' })).toHaveValue('保存したいメモ')
+
+    const idleCancel = new Event('cancel', { cancelable: true })
+    fireEvent(dialog, idleCancel)
+    expect(idleCancel.defaultPrevented).toBe(false)
+    fireEvent(dialog, new Event('close'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(document.body.style.overflow).toBe('')
+  })
+
   test('更新に失敗したら元の本と編集フォームを保つ', async () => {
     seedBooks([{ id: 1, title: '雪国', author: '川端康成', coverUrl: null, status: 'unread' }])
     await renderApp()
