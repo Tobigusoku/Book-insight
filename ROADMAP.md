@@ -171,7 +171,8 @@ Expoと映画は検討用の仮案。モバイルへの移行方法、2つ目の
 
 - PR作成・更新時とmainへのpush時にGitHub ActionsでLint、SQL制約、画面・APIテスト、ビルドを実行するCIを追加した。
 - 作業ブランチで実装 → PRとCI → Antigravityで差分レビュー → 修正とCIの再実行 → mainへの取り込みを目指す。
-- Antigravityのレビューでは `AGENTS.md` と要件を参照する。無人実行・PRへの自動投稿は、利用環境と対応する接続方法を確認してから組み込む。
+- Antigravity CLIの `--print` を使う `npm run review:agy` を追加した。手元のPCからAGENTS.mdのレビュー手順で依頼し、結果をターミナルで確認する。AGENTS.mdには、CLIが利用できる環境で実装担当が変更後にレビューを依頼する手順も記載した。
+- 実際のAntigravityによるレビューは手元のPCで初回確認する。PRへの自動投稿や指摘に応じた自動判定は今後の検討事項。
 
 ## 技術選択の基準
 

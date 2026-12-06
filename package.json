@@ -10,6 +10,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "test": "node --env-file-if-exists=.env.local ./node_modules/vitest/vitest.mjs --pool=threads",
+    "review:agy": "agy --print \"あなたはレビュー担当です。AGENTS.mdの『レビュー担当の手順』に従って現在の変更をレビューしてください。\" --mode plan --sandbox",
     "preview": "vite preview"
   },
   "dependencies": {
