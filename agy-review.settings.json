@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "command(git status --short)",
+      "command(git diff origin/main...HEAD)",
+      "command(git diff HEAD)",
+      "command(git ls-files --others --exclude-standard)"
+    ]
+  }
+}

@@ -102,7 +102,9 @@ git fetch origin
 npm run review:agy
 ```
 
-`--print` で1回のレビュー結果をターミナルに表示し、`--mode plan --sandbox` を指定して依頼します。対象は `origin/main` からのコミット済みの差分、コミット前の変更、Gitの無視対象を除く未追跡ファイルです。関連する要件とテストも読み、重要度・根拠の行・発生条件・影響・修正案を報告するよう指定しています。
+`--print` で1回のレビュー結果をターミナルに表示し、`--mode plan --sandbox --settings agy-review.settings.json` を指定して依頼します。設定ファイルの `permissions.allow` は、レビューに使う `git status --short`、`git diff origin/main...HEAD`、`git diff HEAD`、`git ls-files --others --exclude-standard` を許可します。セッション用の設定として読み込みます。対象は `origin/main` からのコミット済みの差分、コミット前の変更、Gitの無視対象を除く未追跡ファイルです。関連する要件とテストも読み、重要度・根拠の行・発生条件・影響・修正案を報告するよう指定しています。
+
+headless実行で追加のコマンド許可が必要になった場合は、`npm run review:agy:interactive` で対話的にレビューを開始できます。表示されたコマンドと用途を確認して許可します。繰り返し必要な参照コマンドは、確認した内容を `agy-review.settings.json` に追加できます。
 
 ローカルのCodex等の実装担当にも、`AGENTS.md` で変更後のレビューを依頼する手順を伝えます。レビュー後に必要な修正とテストを行い、pushするとCIが再実行されます。初回は手元のCLIの認証・権限設定で実行できることを確認してください。CLIの終了コードで実行の成否を確認します。指摘の評価と修正判断は実装担当とユーザーが行います。PRへの自動投稿は今後の検討事項です。
 
