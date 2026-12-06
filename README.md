@@ -91,6 +91,12 @@ npm run build
 
 画面のテストは外部検索APIと書籍APIの応答をモックします。APIのテストは `book_insight_test` の本を各テストの前に消してから、実際のHTTPリクエストでCRUD、入力エラー、サーバー再起動後の保存を確認します。テスト用DBには残したい記録を入れないでください。
 
+## PRでの開発と確認
+
+GitHub Actionsの `CI / Checks` で、main向けのPRの作成・更新とmainへのpush時に、Node.js 24と使い捨てのPostgreSQL 17を使ってチェックします。依存関係を `npm ci` でインストールし、Lint、テスト用スキーマ作成、SQL制約テスト、画面・APIテスト、ビルドを実行します。PRのChecksタブで結果を確認できます。
+
+開発は作業ブランチで実装し、PRでCI結果と差分を確認してからmainに取り込む流れを基本にします。Antigravityでのレビューでは、`AGENTS.md`、要件、PR差分、CI結果を読み、仕様との食い違い、入力・通信・保存の失敗、既存データへの影響、テストの不足を確認します。Antigravityの無人実行とPRへの自動投稿は接続方法を検討中です。
+
 ## 見た目を手動で調整する
 
 `src/index.css` の先頭に色・フォント・角丸・幅をCSS変数でまとめています。`--radius-button` はボタンの丸み、`--radius-input` は入力欄の丸み、`--font-body` と `--font-size-base` は基本の文字、`--color-accent` は強調色、`--content-width` は内容の最大幅です。`--control-padding` で入力欄の内側、`--section-gap` でセクション間の余白を調整できます。

@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: book_insight_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d book_insight_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # このジョブだけで使い捨てるテスト用DB。
+      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/book_insight_test
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Initialize test database
+        run: docker exec -i "${{ job.services.postgres.id }}" psql -U postgres -d book_insight_test -v ON_ERROR_STOP=1 < db/schema.sql
+
+      - name: Check SQL constraints
+        run: docker exec -i "${{ job.services.postgres.id }}" psql -U postgres -d book_insight_test -v ON_ERROR_STOP=1 < db/schema.test.sql
+
+      - name: Test
+        run: npm test -- --run
+
+      - name: Build
+        run: npm run build
