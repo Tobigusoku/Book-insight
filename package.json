@@ -12,6 +12,7 @@
     "test": "node --env-file-if-exists=.env.local ./node_modules/vitest/vitest.mjs --pool=threads",
     "review:agy": "agy --print \"あなたはレビュー担当です。AGENTS.mdの『レビュー担当の手順』に従って現在の変更をレビューしてください。\" --mode plan --sandbox --dangerously-skip-permissions",
     "review:agy:interactive": "agy --prompt-interactive \"あなたはレビュー担当です。AGENTS.mdの『レビュー担当の手順』に従って現在の変更をレビューしてください。\" --mode plan --sandbox --dangerously-skip-permissions",
+    "verify:pr": "node scripts/verify-pr-cli.js",
     "preview": "vite preview"
   },
   "dependencies": {

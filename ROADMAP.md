@@ -170,8 +170,8 @@ Expoと映画は検討用の仮案。モバイルへの移行方法、2つ目の
 
 ## 開発サイクルの整備
 
-- PR作成・更新時とmainへのpush時にGitHub ActionsでLint、SQL制約、画面・APIテスト、ビルドを実行するCIを追加した。
-- 作業ブランチで実装 → PRとCI → Antigravityで差分レビュー → 修正とCIの再実行 → mainへの取り込みを目指す。
+- 全ブランチへのpushとmain向けPR作成・更新時にGitHub ActionsでLint、SQL制約、画面・APIテスト、ビルドを実行するCIを追加した。
+- `npm run verify:pr` でコミット済みの作業ブランチをpushし、GitHub Actionsと手元のAntigravityレビューを並行して待つ。実装担当のCodexが結果を検証し、合意済み仕様に沿う指摘を修正・テスト・コミットして再実行する流れをAGENTS.mdに記載した。mainへの取り込みはユーザーが判断する。
 - Antigravity CLIの `--print` を使う `npm run review:agy` を追加した。手元のPCからAGENTS.mdのレビュー手順で依頼し、結果をターミナルで確認する。AGENTS.mdには、CLIが利用できる環境で実装担当が変更後にレビューを依頼する手順も記載した。
 - レビュー用コマンドに、ユーザーの合意に基づく `--dangerously-skip-permissions` を組み込んだ。その実行中は全ツールの許可確認を自動承認する。実際のAntigravityによるレビューは手元のPCで確認する。PRへの自動投稿や指摘に応じた自動判定は今後の検討事項。
 
