@@ -42,13 +42,13 @@
 - 実装担当は変更に関連するテストを実行する。PRではGitHub Actionsの `CI / Checks` の結果を確認する。
 - `agy` が利用できるローカル環境では、コード変更をレビューできる状態にしたら `git fetch origin` の成功を確認してから `npm run review:agy` でAntigravityにレビューを依頼する。指摘を確認して必要な修正と関連テストを行い、重要な指摘を修正した後は再レビューする。
 - `agy` が利用できない環境では、実行したチェックとレビューが未実行であることを報告する。
-- `review:agy` は `agy-review.settings.json` のセッション設定でGitの参照コマンドを許可する。headless実行が追加の権限確認で止まる場合は、`npm run review:agy:interactive` でユーザーが要求されたコマンドを確認できる。許可設定の追加は、具体的なコマンドと用途を確認して行う。
+- レビュー用のnpmコマンドは、ユーザーの合意に基づき `--dangerously-skip-permissions` を指定し、その実行中の全ツールの許可確認を自動承認する。`--mode plan --sandbox` を指定してレビューを依頼する。対話を続ける場合は `npm run review:agy:interactive` を使う。
 - 修正やpush、mainへの取り込みは実装担当とユーザーが判断する。
 
 ### レビュー担当の手順
 
 1. この文書と `REQUIREMENTS.md`、`ROADMAP.md` の関連箇所を読み、今回の目的と受け入れ条件を把握する。
-2. 許可設定に合わせて `git status --short`、`git diff origin/main...HEAD`、`git diff HEAD`、`git ls-files --others --exclude-standard` をそれぞれ独立したコマンドとして実行する。ブランチの差分、コミット前の差分、未追跡ファイルを対象に含める。比較元の `origin/main` が取得できない場合は、その旨と必要な `git fetch origin` を報告する。
+2. `git status --short`、`git diff origin/main...HEAD`、`git diff HEAD`、`git ls-files --others --exclude-standard` で、ブランチの差分、コミット前の差分、未追跡ファイルを確認する。比較元の `origin/main` が取得できない場合は、その旨と必要な `git fetch origin` を報告する。
 3. 変更箇所の呼び出し元や既存テストも読み、仕様との食い違い、入力検証、通信・保存の失敗、既存データ、再試行・並行操作への影響を確認する。ファイルの確認はファイル閲覧ツールを使う。取得できるCI結果や検証結果を根拠にし、追加で必要な検証は確認方法として示す。
 4. 指摘は重要度の高い順に、ファイル・行、発生条件、影響、修正案を簡潔に示す。未確認の懸念には確認方法を添える。指摘が見つからなければ、その旨と検証範囲を示す。
 5. 出力は日本語のレビュー結果とする。提案する変更の適用は実装担当に引き継ぐ。
