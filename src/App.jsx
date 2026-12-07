@@ -60,7 +60,7 @@ function BookInfoForm({ book, onSave, onCancel, canSave = true }) {
   )
 }
 
-function MemoForm({ book, onSave, onCancel, canSave = true }) {
+function MemoForm({ book, onSave, canSave = true, onChange }) {
   const [memo, setMemo] = useState(book.memo || '')
 
   const saveMemo = (event) => {
@@ -72,11 +72,17 @@ function MemoForm({ book, onSave, onCancel, canSave = true }) {
     <form className="book-edit-form" aria-label={`${book.title}のメモを編集`} onSubmit={saveMemo}>
       <label>
         メモ（任意）
-        <textarea value={memo} onChange={(event) => setMemo(event.target.value)} />
+        <textarea value={memo} onChange={(event) => {
+          setMemo(event.target.value)
+          onChange(event.target.value)
+        }} />
       </label>
       <div className="book-edit-actions">
-        <button type="submit" disabled={!canSave}>保存</button>
-        <button type="button" onClick={onCancel} disabled={!canSave}>キャンセル</button>
+        <button type="submit" disabled={!canSave || memo.trim() === (book.memo || '')}>保存</button>
+        <button type="button" onClick={() => {
+          setMemo(book.memo || '')
+          onChange(book.memo || '')
+        }} disabled={!canSave}>元に戻す</button>
       </div>
     </form>
   )
@@ -170,7 +176,7 @@ function App() {
   const [expandedBookId, setExpandedBookId] = useState(null)
   const [readingBookId, setReadingBookId] = useState(null)
   const [editingInfoBookId, setEditingInfoBookId] = useState(null)
-  const [editingMemoBookId, setEditingMemoBookId] = useState(null)
+  const [memoDraft, setMemoDraft] = useState(null)
   const [books, setBooks] = useState([])
   const [bookFilter, setBookFilter] = useState('read')
   const [bookStatus, setBookStatus] = useState('loading')
@@ -236,7 +242,7 @@ function App() {
   const searchBooks = async () => {
     const query = searchTitle.trim()
     const authorQuery = searchAuthor.trim()
-    if (!query) return
+    if (!query || manualEntryOpen) return
 
     const searchId = ++latestSearch.current
     const url = new URL('https://ndlsearch.ndl.go.jp/api/opensearch')
@@ -288,6 +294,7 @@ function App() {
   }
 
   const startManualEntry = () => {
+    invalidateSearch()
     setManualEntryOpen(true)
     setTitle(searchTitle)
     setAuthor(searchAuthor)
@@ -299,7 +306,7 @@ function App() {
     setExpandedBookId((current) => current === id ? null : id)
     setReadingBookId(null)
     setEditingInfoBookId(null)
-    setEditingMemoBookId(null)
+    setMemoDraft(null)
   }
 
   const addBook = async (book, readDetails, unreadMemoText = '') => {
@@ -307,6 +314,7 @@ function App() {
     const bookAuthor = book.author?.trim()
 
     if (!bookTitle || !bookAuthor || saving || bookStatus !== 'ready') return
+    if (readDetails && !window.confirm(`「${bookTitle}」を読了として追加しますか？`)) return
 
     const input = {
       title: bookTitle,
@@ -327,7 +335,7 @@ function App() {
       setExpandedBookId(newBook.id)
       setReadingBookId(null)
       setEditingInfoBookId(null)
-      setEditingMemoBookId(null)
+      setMemoDraft(null)
       setSearchTitle('')
       setSearchAuthor('')
       setTitle('')
@@ -357,6 +365,8 @@ function App() {
 
   const deleteBook = async (id) => {
     if (saving || bookStatus !== 'ready') return
+    const book = books.find((item) => item.id === id)
+    if (!window.confirm(`「${book.title}」を削除しますか？この操作は取り消せません。`)) return
     setSaving(true)
     setBookError('')
     try {
@@ -365,7 +375,7 @@ function App() {
       setExpandedBookId((current) => current === id ? null : current)
       setReadingBookId((current) => current === id ? null : current)
       setEditingInfoBookId((current) => current === id ? null : current)
-      setEditingMemoBookId((current) => current === id ? null : current)
+      setMemoDraft(null)
     } catch {
       setBookError('削除できませんでした。もう一度お試しください')
     } finally {
@@ -375,6 +385,8 @@ function App() {
 
   const completeBook = async (id, details) => {
     if (saving || bookStatus !== 'ready') return
+    const book = books.find((item) => item.id === id)
+    if (book.status === 'unread' && !window.confirm(`「${book.title}」を読了にしますか？`)) return
     setSaving(true)
     setBookError('')
     try {
@@ -382,6 +394,7 @@ function App() {
       setBooks((current) => current.map((book) => book.id === id ? updated : book))
       setBookFilter('read')
       setReadingBookId(null)
+      setMemoDraft(null)
     } catch {
       setBookError('読了記録を保存できませんでした。もう一度お試しください')
     } finally {
@@ -411,7 +424,7 @@ function App() {
     try {
       const updated = await updateBook(id, details)
       setBooks((current) => current.map((book) => book.id === id ? updated : book))
-      setEditingMemoBookId(null)
+      setMemoDraft(null)
     } catch {
       setBookError('メモを保存できませんでした。もう一度お試しください')
     } finally {
@@ -455,14 +468,14 @@ function App() {
         onCancel={(event) => { if (saving) event.preventDefault() }}
       >
         <div className="registration-header">
-          <h2 id="registration-heading">本を追加</h2>
-          <button className="dialog-close" type="button" aria-label="追加画面を閉じる" disabled={saving} onClick={() => setRegistrationOpen(false)}>×</button>
+          <h2 id="registration-heading">{manualEntryOpen ? '手入力で登録' : '本を追加'}</h2>
+          <button className="dialog-close" type="button" aria-label="追加画面を閉じる" disabled={saving} onClick={() => setRegistrationOpen(false)}><span className="close-icon" aria-hidden="true" /></button>
         </div>
         {registrationOpen && bookFeedback}
         {registrationError && <p role="alert">{registrationError}</p>}
 
         <fieldset className="registration-fields" disabled={saving}>
-          <div className="book-form">
+          {!manualEntryOpen && <div className="book-form">
             <label htmlFor="search-title">検索するタイトル</label>
             <input
               id="search-title"
@@ -477,6 +490,13 @@ function App() {
               value={searchAuthor}
               onChange={updateSearchAuthor}
             />
+            <div className="book-form-actions">
+              <button type="button" onClick={searchBooks} disabled={!searchTitle.trim() || searchStatus === 'loading'}>検索</button>
+              <button type="button" onClick={startManualEntry}>手入力で登録</button>
+            </div>
+          </div>}
+          {manualEntryOpen && <button className="back-to-search" type="button" onClick={() => setManualEntryOpen(false)}>検索に戻る</button>}
+          <div className="registration-mode">
             <span>追加する状態</span>
             <div className="registration-status" role="group" aria-label="登録時の状態">
               <button type="button" aria-pressed={registrationStatus === 'unread'} onClick={() => {
@@ -492,20 +512,10 @@ function App() {
                 読了
               </button>
             </div>
-            <div className="book-form-actions">
-              <button type="button" onClick={searchBooks} disabled={!searchTitle.trim() || searchStatus === 'loading'}>
-                検索
-              </button>
-              <button type="button" onClick={() => {
-                if (manualEntryOpen) setManualEntryOpen(false)
-                else startManualEntry()
-              }} aria-expanded={manualEntryOpen}>手入力で登録</button>
-            </div>
           </div>
 
           {manualEntryOpen && (
             <section className="manual-entry" aria-label="手入力で登録">
-              <h2>手入力で登録</h2>
               <label htmlFor="book-title">本のタイトル</label>
               <input id="book-title" type="text" value={title} onChange={(event) => setTitle(event.target.value)} />
               <label htmlFor="book-author">著者</label>
@@ -528,7 +538,7 @@ function App() {
             </section>
           )}
 
-          {searchStatus !== 'idle' && (
+          {!manualEntryOpen && searchStatus !== 'idle' && (
             <section className="search-results" aria-label="検索結果">
               <h2>検索結果</h2>
               {searchStatus === 'loading' && (
@@ -621,43 +631,35 @@ function App() {
                 <div className="book-details">
                   {book.status === 'read' ? (
                     <>
-                      <p>読了 · {book.rating}/5</p>
+                      <p>評価 · {book.rating}/5</p>
                       <p>{book.readDate ? (book.readDate.precision === 'year' ? `${book.readDate.value}年` : book.readDate.value) : '読了時期不明'}</p>
                     </>
-                  ) : (
-                    <p>積読</p>
-                  )}
-                  {book.memo && readingBookId !== book.id && editingMemoBookId !== book.id && <p className="book-memo">{book.memo}</p>}
+                  ) : null}
                   {editingInfoBookId === book.id && (
                     <BookInfoForm book={book} onSave={updateBookInfo} onCancel={() => setEditingInfoBookId(null)} canSave={!saving} />
                   )}
-                  {editingMemoBookId === book.id && (
-                    <MemoForm book={book} onSave={updateBookMemo} onCancel={() => setEditingMemoBookId(null)} canSave={!saving} />
+                  {readingBookId !== book.id && editingInfoBookId !== book.id && (
+                    <MemoForm key={book.memo || ''} book={book} onSave={updateBookMemo} onChange={(value) => setMemoDraft({ id: book.id, value })} canSave={!saving} />
                   )}
                   {readingBookId === book.id && (
-                    <ReadBookForm book={book} onSave={completeBook} onCancel={() => setReadingBookId(null)} canSave={!saving} />
+                    <ReadBookForm book={memoDraft?.id === book.id ? { ...book, memo: memoDraft.value } : book} onSave={completeBook} onCancel={() => {
+                      setReadingBookId(null)
+                      setMemoDraft(null)
+                    }} canSave={!saving} />
                   )}
                   <div className="book-detail-actions">
                     {editingInfoBookId !== book.id && (
                       <button type="button" disabled={saving} onClick={() => {
                         setReadingBookId(null)
-                        setEditingMemoBookId(null)
+                        setMemoDraft(null)
                         setEditingInfoBookId(book.id)
-                      }}>タイトル・著者を編集</button>
+                      }}>編集</button>
                     )}
                     {readingBookId !== book.id && (
                       <button type="button" disabled={saving} onClick={() => {
                         setEditingInfoBookId(null)
-                        setEditingMemoBookId(null)
                         setReadingBookId(book.id)
                       }}>{book.status === 'read' ? '読了記録を編集' : '読了にする'}</button>
-                    )}
-                    {book.status === 'unread' && editingMemoBookId !== book.id && (
-                      <button type="button" disabled={saving} onClick={() => {
-                        setEditingInfoBookId(null)
-                        setReadingBookId(null)
-                        setEditingMemoBookId(book.id)
-                      }}>{book.memo ? 'メモを編集' : 'メモを書く'}</button>
                     )}
                     <button type="button" onClick={() => deleteBook(book.id)} disabled={saving}>削除</button>
                   </div>

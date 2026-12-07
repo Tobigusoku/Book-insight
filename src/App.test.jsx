@@ -62,6 +62,7 @@ describe('App', () => {
   }
 
   beforeEach(() => {
+    vi.stubGlobal('confirm', vi.fn(() => true))
     localStorage.removeItem('book-insight-books')
     apiBooks = []
     nextId = 1
@@ -108,6 +109,70 @@ describe('App', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: '検索するタイトル' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '本を追加' })).toBeEnabled()
+  })
+
+  test('手入力画面は検索を隠し、進行中だった検索の返答も表示しない', async () => {
+    let resolveSearch
+    searchFetch.mockImplementation(() => new Promise((resolve) => { resolveSearch = resolve }))
+    await renderRegistrationApp()
+    fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
+    fireEvent.click(screen.getByRole('button', { name: '検索', exact: true }))
+    fireEvent.click(screen.getByRole('button', { name: '手入力で登録' }))
+    expect(screen.getByRole('dialog', { name: '手入力で登録' })).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: '検索するタイトル' })).not.toBeInTheDocument()
+    expect(screen.queryByText('検索中...')).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '本のタイトル' })).toHaveValue('雪国')
+    resolveSearch({ ok: true, text: async () => '<rss><channel><item><title>雪国</title><guid>book-1</guid></item></channel></rss>' })
+    await waitFor(() => expect(searchFetch).toHaveBeenCalledOnce())
+    fireEvent.click(screen.getByRole('button', { name: '検索に戻る' }))
+    expect(screen.getByRole('textbox', { name: '検索するタイトル' })).toHaveValue('雪国')
+    expect(screen.queryByRole('region', { name: '検索結果' })).not.toBeInTheDocument()
+  })
+
+  test('削除の確認でキャンセルしたらAPIを呼ばず、承認後だけ削除する', async () => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'unread' }])
+    await renderApp()
+    showBooks('積読')
+    openBook('雪国')
+    vi.mocked(confirm).mockReturnValueOnce(false)
+    const calls = vi.mocked(fetch).mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: '削除' }))
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('雪国'))
+    expect(fetch).toHaveBeenCalledTimes(calls)
+    expect(apiBooks).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '削除' }))
+    await waitFor(() => expect(apiBooks).toHaveLength(0))
+  })
+
+  test('読了の保存確認をキャンセルすると入力を保ち、承認後だけ読了にする', async () => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'unread' }])
+    await renderApp()
+    showBooks('積読')
+    openBook('雪国')
+    expect(screen.getByRole('textbox', { name: 'メモ（任意）' })).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('textbox', { name: 'メモ（任意）' }), { target: { value: '途中のメモ' } })
+    fireEvent.click(screen.getByRole('button', { name: '読了にする' }))
+    const form = screen.getByRole('form', { name: '雪国の読了記録' })
+    expect(within(form).getByRole('textbox', { name: '感想・メモ（任意）' })).toHaveValue('途中のメモ')
+    vi.mocked(confirm).mockReturnValueOnce(false)
+    const calls = vi.mocked(fetch).mock.calls.length
+    fireEvent.click(within(form).getByRole('button', { name: '保存' }))
+    expect(fetch).toHaveBeenCalledTimes(calls)
+    expect(apiBooks[0].status).toBe('unread')
+    expect(form).toBeInTheDocument()
+    fireEvent.click(within(form).getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(apiBooks[0]).toMatchObject({ status: 'read', memo: '途中のメモ' }))
+  })
+
+  test('読了として新規追加するときも確認のキャンセルでは登録しない', async () => {
+    await renderManualApp()
+    fireEvent.change(screen.getByRole('textbox', { name: '本のタイトル' }), { target: { value: '雪国' } })
+    fireEvent.change(screen.getByRole('textbox', { name: '著者' }), { target: { value: '川端康成' } })
+    fireEvent.click(within(screen.getByRole('group', { name: '登録時の状態' })).getByRole('button', { name: '読了' }))
+    vi.mocked(confirm).mockReturnValueOnce(false)
+    fireEvent.click(screen.getByRole('button', { name: '追加', exact: true }))
+    expect(apiBooks).toHaveLength(0)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
   test('追加画面を開閉でき、閉じて開き直しても入力を保つ', async () => {
@@ -216,7 +281,7 @@ describe('App', () => {
     expect(within(screen.getByRole('group', { name: '本の表示' })).getByRole('button', { name: '積読' }))
       .toHaveAttribute('aria-pressed', 'true')
     expect(bookItem).toHaveTextContent('銀河鉄道の夜 / 宮沢賢治')
-    expect(within(bookItem).getByText('積読')).toBeInTheDocument()
+    expect(within(bookItem).queryByText('積読')).not.toBeInTheDocument()
     expect(apiBooks[0]).toMatchObject({
       title: '銀河鉄道の夜',
       author: '宮沢賢治',
@@ -288,15 +353,14 @@ describe('App', () => {
     await renderApp()
     showBooks('積読')
     openBook('雪国')
-    fireEvent.click(screen.getByRole('button', { name: 'メモを編集' }))
     const memoForm = screen.getByRole('form', { name: '雪国のメモを編集' })
     fireEvent.change(within(memoForm).getByRole('textbox', { name: 'メモ（任意）' }), {
       target: { value: ' 読んでいる途中の感想 ' },
     })
     fireEvent.click(within(memoForm).getByRole('button', { name: '保存' }))
 
-    await waitFor(() => expect(screen.queryByRole('form', { name: '雪国のメモを編集' })).not.toBeInTheDocument())
-    expect(screen.getByText('読んでいる途中の感想')).toBeInTheDocument()
+    await waitFor(() => expect(apiBooks[0].memo).toBe('読んでいる途中の感想'))
+    expect(screen.getByRole('textbox', { name: 'メモ（任意）' })).toHaveValue('読んでいる途中の感想')
     expect(apiBooks[0]).toMatchObject({ status: 'unread', memo: '読んでいる途中の感想' })
 
     fireEvent.click(screen.getByRole('button', { name: '読了にする' }))
@@ -304,7 +368,7 @@ describe('App', () => {
     expect(within(readForm).getByRole('textbox', { name: '感想・メモ（任意）' })).toHaveValue('読んでいる途中の感想')
     fireEvent.click(within(readForm).getByRole('button', { name: '保存' }))
 
-    expect(await screen.findByText('読了 · 3/5')).toBeInTheDocument()
+    expect(await screen.findByText('評価 · 3/5')).toBeInTheDocument()
     expect(apiBooks[0]).toMatchObject({ status: 'read', memo: '読んでいる途中の感想' })
   })
 
@@ -313,12 +377,11 @@ describe('App', () => {
     await renderApp()
     showBooks('積読')
     openBook('雪国')
-    fireEvent.click(screen.getByRole('button', { name: 'メモを編集' }))
     const form = screen.getByRole('form', { name: '雪国のメモを編集' })
     fireEvent.change(within(form).getByRole('textbox', { name: 'メモ（任意）' }), { target: { value: '変更後' } })
-    fireEvent.click(within(form).getByRole('button', { name: 'キャンセル' }))
+    fireEvent.click(within(form).getByRole('button', { name: '元に戻す' }))
 
-    expect(screen.getByText('元のメモ')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'メモ（任意）' })).toHaveValue('元のメモ')
     expect(apiBooks[0].memo).toBe('元のメモ')
   })
 
@@ -327,7 +390,6 @@ describe('App', () => {
     await renderApp()
     showBooks('積読')
     openBook('雪国')
-    fireEvent.click(screen.getByRole('button', { name: 'メモを編集' }))
     const form = screen.getByRole('form', { name: '雪国のメモを編集' })
     fireEvent.change(within(form).getByRole('textbox', { name: 'メモ（任意）' }), { target: { value: '新しいメモ' } })
     failingMethod = 'PATCH'
@@ -338,8 +400,8 @@ describe('App', () => {
     expect(apiBooks[0].memo).toBe('元のメモ')
 
     fireEvent.click(within(form).getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(screen.queryByRole('form', { name: '雪国のメモを編集' })).not.toBeInTheDocument())
-    expect(screen.getByText('新しいメモ')).toBeInTheDocument()
+    await waitFor(() => expect(apiBooks[0].memo).toBe('新しいメモ'))
+    expect(screen.getByRole('textbox', { name: 'メモ（任意）' })).toHaveValue('新しいメモ')
   })
 
   test('タイトルと著者の両方がないと追加できない', async () => {
@@ -383,7 +445,7 @@ describe('App', () => {
     fireEvent.click(addButton)
 
     const bookItem = await screen.findByRole('listitem')
-    expect(within(bookItem).getByText('読了 · 3/5')).toBeInTheDocument()
+    expect(within(bookItem).getByText('評価 · 3/5')).toBeInTheDocument()
     expect(within(bookItem).getByText('2024-06-01')).toBeInTheDocument()
     expect(apiBooks[0]).toMatchObject({
       title: '銀河鉄道の夜',
@@ -401,7 +463,7 @@ describe('App', () => {
     unmount()
     await renderApp()
     openBook('銀河鉄道の夜')
-    expect(screen.getByText('読了 · 3/5')).toBeInTheDocument()
+    expect(screen.getByText('評価 · 3/5')).toBeInTheDocument()
   })
 
   test('読了として新規登録するとき年のみ・評価・メモを選べる', async () => {
@@ -429,7 +491,7 @@ describe('App', () => {
     })
     fireEvent.click(within(form).getByRole('button', { name: '追加' }))
 
-    expect(await screen.findByText('読了 · 5/5')).toBeInTheDocument()
+    expect(await screen.findByText('評価 · 5/5')).toBeInTheDocument()
     expect(screen.getByText('2019年')).toBeInTheDocument()
     expect(screen.getByText('また読みたい')).toBeInTheDocument()
     expect(apiBooks[0]).toMatchObject({
@@ -460,7 +522,7 @@ describe('App', () => {
     const book = apiBooks[0]
     expect(book.status).toBe('unread')
     expect(book.memo).toBe('')
-    expect(within(screen.getByRole('listitem')).getByText('積読')).toBeInTheDocument()
+    expect(within(screen.getByRole('listitem')).queryByText('積読')).not.toBeInTheDocument()
   })
 
   test('選んだ本だけを削除する', async () => {
@@ -563,19 +625,19 @@ describe('App', () => {
     const firstBook = getBookItem('こころ')
 
     expect(within(firstBook).getByRole('button', { name: 'こころの詳細を開く' })).toHaveAttribute('aria-expanded', 'false')
-    expect(within(firstBook).queryByText('読了 · 5/5')).not.toBeInTheDocument()
+    expect(within(firstBook).queryByText('評価 · 5/5')).not.toBeInTheDocument()
     expect(within(firstBook).queryByText('読後の感想')).not.toBeInTheDocument()
 
     openBook('こころ')
     expect(within(firstBook).getByRole('button', { name: 'こころの詳細を閉じる' })).toHaveAttribute('aria-expanded', 'true')
-    expect(within(firstBook).getByText('読了 · 5/5')).toBeInTheDocument()
+    expect(within(firstBook).getByText('評価 · 5/5')).toBeInTheDocument()
     expect(within(firstBook).getByText('読後の感想')).toBeInTheDocument()
 
     showBooks('積読')
     const secondBook = getBookItem('雪国')
     expect(within(secondBook).queryByText('積読')).not.toBeInTheDocument()
     openBook('雪国')
-    expect(within(secondBook).getByText('積読')).toBeInTheDocument()
+    expect(within(secondBook).queryByText('積読')).not.toBeInTheDocument()
     fireEvent.click(within(secondBook).getByRole('button', { name: '雪国の詳細を閉じる' }))
     expect(within(secondBook).queryByText('積読')).not.toBeInTheDocument()
     showBooks('読了')
@@ -621,7 +683,7 @@ describe('App', () => {
     expect(within(form).getByLabelText('読了日')).toHaveValue('2024-06-01')
     fireEvent.click(within(form).getByRole('button', { name: '保存' }))
 
-    expect(await within(bookItem).findByText('読了 · 3/5')).toBeInTheDocument()
+    expect(await within(bookItem).findByText('評価 · 3/5')).toBeInTheDocument()
     expect(within(bookItem).getByText('2024-06-01')).toBeInTheDocument()
     expect(within(bookItem).queryByRole('button', { name: '読了にする' })).not.toBeInTheDocument()
     expect(apiBooks[0]).toMatchObject({
@@ -634,7 +696,7 @@ describe('App', () => {
     unmount()
     await renderApp()
     openBook('銀河鉄道の夜')
-    expect(screen.getByText('読了 · 3/5')).toBeInTheDocument()
+    expect(screen.getByText('評価 · 3/5')).toBeInTheDocument()
     expect(screen.getByText('2024-06-01')).toBeInTheDocument()
   })
 
@@ -663,7 +725,7 @@ describe('App', () => {
     })
     fireEvent.click(within(form).getByRole('button', { name: '保存' }))
 
-    expect(await within(bookItem).findByText('読了 · 5/5')).toBeInTheDocument()
+    expect(await within(bookItem).findByText('評価 · 5/5')).toBeInTheDocument()
     expect(within(bookItem).getByText('2020年')).toBeInTheDocument()
     expect(within(bookItem).getByText('また読みたい')).toBeInTheDocument()
     expect(apiBooks[0]).toMatchObject({
@@ -686,7 +748,7 @@ describe('App', () => {
     fireEvent.click(within(bookItem).getByRole('button', { name: '読了にする' }))
     const form = within(bookItem).getByRole('form', { name: '雪国の読了記録' })
     fireEvent.click(within(form).getByRole('button', { name: 'キャンセル' }))
-    expect(within(bookItem).getByText('積読')).toBeInTheDocument()
+    expect(within(bookItem).queryByText('積読')).not.toBeInTheDocument()
     expect(apiBooks[0].status).toBe('unread')
 
     fireEvent.click(within(bookItem).getByRole('button', { name: '読了にする' }))
@@ -717,7 +779,7 @@ describe('App', () => {
     fireEvent.change(within(form).getByLabelText('読了年'), { target: { value: '' } })
     fireEvent.submit(form)
 
-    expect(within(screen.getByRole('listitem')).getByText('積読')).toBeInTheDocument()
+    expect(within(screen.getByRole('listitem')).queryByText('積読')).not.toBeInTheDocument()
     expect(apiBooks[0].status).toBe('unread')
   })
 
@@ -734,13 +796,13 @@ describe('App', () => {
     fireEvent.click(within(firstBook).getByRole('button', { name: '読了にする' }))
     fireEvent.click(within(firstBook).getByRole('button', { name: '保存' }))
 
-    expect(await within(firstBook).findByText('読了 · 3/5')).toBeInTheDocument()
+    expect(await within(firstBook).findByText('評価 · 3/5')).toBeInTheDocument()
     expect(within(screen.getByRole('group', { name: '本の表示' })).getByRole('button', { name: '読了' }))
       .toHaveAttribute('aria-pressed', 'true')
     showBooks('積読')
     const secondBook = getBookItem('雪国')
     openBook('雪国')
-    expect(within(secondBook).getByText('積読')).toBeInTheDocument()
+    expect(within(secondBook).queryByText('積読')).not.toBeInTheDocument()
     expect(apiBooks.map((book) => book.status))
       .toEqual(['read', 'unread'])
   })
@@ -783,13 +845,13 @@ describe('App', () => {
     })
     fireEvent.click(within(form).getByRole('button', { name: '保存' }))
 
-    expect(await within(firstBook).findByText('読了 · 2/5')).toBeInTheDocument()
+    expect(await within(firstBook).findByText('評価 · 2/5')).toBeInTheDocument()
     expect(within(firstBook).getByText('2023-04-05')).toBeInTheDocument()
     expect(within(firstBook).getByText('新しい感想')).toBeInTheDocument()
     showBooks('積読')
     const secondBook = getBookItem('雪国')
     openBook('雪国')
-    expect(within(secondBook).getByText('積読')).toBeInTheDocument()
+    expect(within(secondBook).queryByText('積読')).not.toBeInTheDocument()
     expect(apiBooks[0]).toMatchObject({
       title: 'こころ',
       author: '夏目漱石',
@@ -802,7 +864,7 @@ describe('App', () => {
     unmount()
     await renderApp()
     openBook('こころ')
-    expect(screen.getByText('読了 · 2/5')).toBeInTheDocument()
+    expect(screen.getByText('評価 · 2/5')).toBeInTheDocument()
     expect(screen.getByText('新しい感想')).toBeInTheDocument()
   })
 
@@ -832,7 +894,7 @@ describe('App', () => {
     })
     fireEvent.click(within(form).getByRole('button', { name: 'キャンセル' }))
 
-    expect(screen.getByText('読了 · 3/5')).toBeInTheDocument()
+    expect(screen.getByText('評価 · 3/5')).toBeInTheDocument()
     expect(screen.getByText('元の感想')).toBeInTheDocument()
     expect(apiBooks[0].rating).toBe(3)
     fireEvent.click(screen.getByRole('button', { name: '読了記録を編集' }))
@@ -857,7 +919,7 @@ describe('App', () => {
 
     const firstBook = getBookItem('こころ')
     openBook('こころ')
-    fireEvent.click(within(firstBook).getByRole('button', { name: 'タイトル・著者を編集' }))
+    fireEvent.click(within(firstBook).getByRole('button', { name: '編集' }))
     const form = within(firstBook).getByRole('form', { name: 'こころのタイトルと著者を編集' })
     expect(within(form).getByRole('textbox', { name: '本のタイトル' })).toHaveValue('こころ')
     expect(within(form).getByRole('textbox', { name: '著者' })).toHaveValue('夏目漱石')
@@ -870,7 +932,7 @@ describe('App', () => {
     fireEvent.click(within(form).getByRole('button', { name: '保存' }))
 
     expect(await within(firstBook).findByText('こころ 改訂版 / 夏目 漱石')).toBeInTheDocument()
-    expect(within(firstBook).getByText('読了 · 5/5')).toBeInTheDocument()
+    expect(within(firstBook).getByText('評価 · 5/5')).toBeInTheDocument()
     expect(within(firstBook).getByText('印象に残った')).toBeInTheDocument()
     showBooks('積読')
     const secondBook = getBookItem('雪国')
@@ -897,7 +959,7 @@ describe('App', () => {
     showBooks('積読')
 
     openBook('雪国')
-    fireEvent.click(screen.getByRole('button', { name: 'タイトル・著者を編集' }))
+    fireEvent.click(screen.getByRole('button', { name: '編集' }))
     const form = screen.getByRole('form', { name: '雪国のタイトルと著者を編集' })
     const titleInput = within(form).getByRole('textbox', { name: '本のタイトル' })
     const authorInput = within(form).getByRole('textbox', { name: '著者' })
@@ -912,7 +974,7 @@ describe('App', () => {
     fireEvent.click(within(form).getByRole('button', { name: 'キャンセル' }))
 
     expect(screen.getByText('雪国 / 川端康成')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'タイトル・著者を編集' }))
+    fireEvent.click(screen.getByRole('button', { name: '編集' }))
     const reopenedForm = screen.getByRole('form', { name: '雪国のタイトルと著者を編集' })
     expect(within(reopenedForm).getByRole('textbox', { name: '本のタイトル' })).toHaveValue('雪国')
     expect(within(reopenedForm).getByRole('textbox', { name: '著者' })).toHaveValue('川端康成')
@@ -929,7 +991,7 @@ describe('App', () => {
     fireEvent.change(screen.getByRole('textbox', { name: '感想・メモ（任意）' }), {
       target: { value: '未保存のメモ' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'タイトル・著者を編集' }))
+    fireEvent.click(screen.getByRole('button', { name: '編集' }))
 
     expect(screen.queryByRole('form', { name: 'こころの読了記録を編集' })).not.toBeInTheDocument()
     expect(screen.getByRole('form', { name: 'こころのタイトルと著者を編集' })).toBeInTheDocument()
@@ -1358,7 +1420,6 @@ describe('App', () => {
 
   test('保存中は追加画面の入力・切替・閉じる操作を抑止し、失敗後は読了入力を保つ', async () => {
     await renderManualApp()
-    fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
     fireEvent.change(screen.getByRole('textbox', { name: '本のタイトル' }), { target: { value: '雪国' } })
     fireEvent.change(screen.getByRole('textbox', { name: '著者' }), { target: { value: '川端康成' } })
     const status = within(screen.getByRole('group', { name: '登録時の状態' }))
@@ -1371,12 +1432,12 @@ describe('App', () => {
     fireEvent.click(within(form).getByRole('button', { name: '追加', exact: true }))
 
     expect(status.getByRole('button', { name: '積読' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '検索', exact: true })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '手入力で登録', exact: true })).toBeDisabled()
-    expect(screen.getByRole('textbox', { name: '検索するタイトル' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '検索に戻る' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '検索', exact: true })).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '本のタイトル' })).toBeDisabled()
     expect(within(form).getByRole('combobox', { name: '評価' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '追加画面を閉じる' })).toBeDisabled()
-    const dialog = screen.getByRole('dialog', { name: '本を追加' })
+    const dialog = screen.getByRole('dialog', { name: '手入力で登録' })
     const savingCancel = new Event('cancel', { cancelable: true })
     fireEvent(dialog, savingCancel)
     expect(savingCancel.defaultPrevented).toBe(true)
@@ -1407,11 +1468,11 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('読了記録を保存できませんでした')
     expect(screen.getByRole('form', { name: '雪国の読了記録' })).toBeInTheDocument()
-    expect(within(screen.getByRole('listitem')).getByText('積読')).toBeInTheDocument()
+    expect(within(screen.getByRole('listitem')).queryByText('積読')).not.toBeInTheDocument()
     expect(apiBooks[0].status).toBe('unread')
 
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    expect(await screen.findByText('読了 · 3/5')).toBeInTheDocument()
+    expect(await screen.findByText('評価 · 3/5')).toBeInTheDocument()
   })
 
   test('削除に失敗したら本を残し、再試行で削除する', async () => {

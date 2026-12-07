@@ -80,10 +80,45 @@
 }
 
 .dialog-close {
+  display: grid;
+  place-items: center;
   flex: none;
   width: 44px;
+  height: 44px;
   padding: 0;
-  font-size: 1.5rem;
+  line-height: 1;
+}
+
+.close-icon {
+  position: relative;
+  width: 18px;
+  height: 18px;
+}
+
+.close-icon::before,
+.close-icon::after {
+  content: '';
+  position: absolute;
+  top: 8px;
+  left: 0;
+  width: 18px;
+  height: 2px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+
+.close-icon::after {
+  transform: rotate(-45deg);
+}
+
+.registration-mode {
+  display: grid;
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+
+.back-to-search {
+  margin-bottom: 0.5rem;
 }
 
 .app label,
