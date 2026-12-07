@@ -11,7 +11,8 @@ export function githubRepository(remote) {
     : remote
   const url = new URL(normalized)
   const repository = url.pathname.replace(/^\//, '').replace(/\.git$/, '')
-  if (url.hostname !== 'github.com' || repository.split('/').length !== 2) {
+  const parts = repository.split('/')
+  if (url.hostname !== 'github.com' || parts.length !== 2 || parts.some((part) => !part)) {
     throw new Error('originにGitHubのリポジトリを指定してください')
   }
   return repository
@@ -72,6 +73,7 @@ export async function verifyPr() {
   }
   const commit = git(['rev-parse', 'HEAD'])
   const branch = git(['symbolic-ref', '--short', 'HEAD'])
+  if (branch === 'main') throw new Error('mainブランチではなく作業ブランチで実行してください')
   const repository = githubRepository(git(['remote', 'get-url', 'origin']))
   execFileSync('git', ['fetch', 'origin', 'main:refs/remotes/origin/main'], { stdio: 'inherit' })
   execFileSync('git', ['push', 'origin', branch], { stdio: 'inherit' })

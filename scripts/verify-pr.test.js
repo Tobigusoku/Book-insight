@@ -54,6 +54,21 @@ test('GitHub以外のoriginを拒否する', () => {
   expect(() => githubRepository('https://example.com/owner/books.git')).toThrow('GitHub')
 })
 
+test('リポジトリ名が空のoriginを拒否する', () => {
+  expect(() => githubRepository('https://github.com/owner/')).toThrow('GitHub')
+})
+
+test('mainブランチではfetchとpushを行わず終了する', async () => {
+  const git = vi.mocked(execFileSync).getMockImplementation()
+  vi.mocked(execFileSync).mockImplementation((command, args, options) => {
+    if (args[0] === 'symbolic-ref') return 'main'
+    return git(command, args, options)
+  })
+  await expect(verifyPr()).rejects.toThrow('作業ブランチ')
+  expect(execFileSync.mock.calls.some(([, args]) => ['fetch', 'push'].includes(args[0]))).toBe(false)
+  expect(spawn).not.toHaveBeenCalled()
+})
+
 test('npmをNodeで起動し、レビューの終了結果を返す', async () => {
   const review = runReview()
   expect(spawn).toHaveBeenCalledWith(process.execPath,

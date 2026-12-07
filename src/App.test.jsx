@@ -175,6 +175,38 @@ describe('App', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
+  test('タブを往復すると未保存メモと編集状態を破棄し、古いメモが復活しない', async () => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'unread', memo: '保存済み' }])
+    await renderApp()
+    showBooks('積読')
+    openBook('雪国')
+    fireEvent.change(screen.getByRole('textbox', { name: 'メモ（任意）' }), { target: { value: '破棄するメモ' } })
+    showBooks('読了')
+    showBooks('積読')
+    expect(screen.queryByRole('textbox', { name: 'メモ（任意）' })).not.toBeInTheDocument()
+    openBook('雪国')
+    expect(screen.getByRole('textbox', { name: 'メモ（任意）' })).toHaveValue('保存済み')
+    fireEvent.click(screen.getByRole('button', { name: '読了にする' }))
+    expect(screen.getByRole('textbox', { name: '感想・メモ（任意）' })).toHaveValue('保存済み')
+  })
+
+  test('メモ保存中は追加入力を抑止し、失敗したら再編集できる', async () => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'unread', memo: '' }])
+    await renderApp()
+    showBooks('積読')
+    openBook('雪国')
+    const input = screen.getByRole('textbox', { name: 'メモ（任意）' })
+    fireEvent.change(input, { target: { value: '保存するメモ' } })
+    let rejectSave
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectSave = reject }))
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(input).toBeDisabled()
+    rejectSave(new Error('Temporary failure'))
+    await screen.findByRole('alert')
+    expect(input).toBeEnabled()
+    expect(input).toHaveValue('保存するメモ')
+  })
+
   test('追加画面を開閉でき、閉じて開き直しても入力を保つ', async () => {
     await renderRegistrationApp()
     const dialog = screen.getByRole('dialog', { name: '本を追加' })

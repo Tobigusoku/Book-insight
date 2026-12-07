@@ -72,7 +72,7 @@ function MemoForm({ book, onSave, canSave = true, onChange }) {
     <form className="book-edit-form" aria-label={`${book.title}のメモを編集`} onSubmit={saveMemo}>
       <label>
         メモ（任意）
-        <textarea value={memo} onChange={(event) => {
+        <textarea value={memo} disabled={!canSave} onChange={(event) => {
           setMemo(event.target.value)
           onChange(event.target.value)
         }} />
@@ -304,6 +304,15 @@ function App() {
 
   const toggleBookDetails = (id) => {
     setExpandedBookId((current) => current === id ? null : id)
+    setReadingBookId(null)
+    setEditingInfoBookId(null)
+    setMemoDraft(null)
+  }
+
+  const changeBookFilter = (status) => {
+    if (status === bookFilter) return
+    setBookFilter(status)
+    setExpandedBookId(null)
     setReadingBookId(null)
     setEditingInfoBookId(null)
     setMemoDraft(null)
@@ -606,8 +615,8 @@ function App() {
       <section className="book-list">
         <h2>登録した本</h2>
         <div className="book-list-filters" role="group" aria-label="本の表示">
-          <button type="button" aria-pressed={bookFilter === 'read'} onClick={() => setBookFilter('read')}>読了</button>
-          <button type="button" aria-pressed={bookFilter === 'unread'} onClick={() => setBookFilter('unread')}>積読</button>
+          <button type="button" aria-pressed={bookFilter === 'read'} onClick={() => changeBookFilter('read')}>読了</button>
+          <button type="button" aria-pressed={bookFilter === 'unread'} onClick={() => changeBookFilter('unread')}>積読</button>
         </div>
         {!registrationOpen && bookFeedback}
         {!registrationOpen && bookError && bookStatus !== 'error' && <p role="alert">{bookError}</p>}

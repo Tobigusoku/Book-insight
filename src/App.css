@@ -122,7 +122,7 @@
 }
 
 .app label,
-.book-form > span {
+.registration-mode > span {
   font-size: 0.875rem;
   font-weight: 500;
   color: var(--color-muted);
