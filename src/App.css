@@ -200,7 +200,7 @@
   color: var(--color-on-accent);
 }
 
-.registration-status button[aria-pressed="true"]:hover {
+.registration-status button[aria-pressed="true"]:hover:not(:disabled) {
   background: var(--color-text);
 }
 
@@ -372,7 +372,7 @@
   font-weight: 600;
 }
 
-.book-list .book-list-filters button:hover,
+.book-list .book-list-filters button:hover:not(:disabled),
 .book-list .book-list-filters button:focus-visible {
   background: var(--color-surface);
 }
@@ -405,7 +405,7 @@
   cursor: pointer;
 }
 
-.book-summary:hover,
+.book-summary:hover:not(:disabled),
 .book-summary:focus-visible {
   background: var(--color-hover);
 }
@@ -423,12 +423,10 @@
 }
 
 .book-details {
+  min-width: 0;
+  margin: 0;
+  border: 0;
   padding: 0 0 1rem 4.25rem;
-}
-
-.book-memo {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .book-detail-actions {

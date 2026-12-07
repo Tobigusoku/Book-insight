@@ -310,7 +310,7 @@ function App() {
   }
 
   const changeBookFilter = (status) => {
-    if (status === bookFilter) return
+    if (saving || status === bookFilter) return
     setBookFilter(status)
     setExpandedBookId(null)
     setReadingBookId(null)
@@ -615,8 +615,8 @@ function App() {
       <section className="book-list">
         <h2>登録した本</h2>
         <div className="book-list-filters" role="group" aria-label="本の表示">
-          <button type="button" aria-pressed={bookFilter === 'read'} onClick={() => changeBookFilter('read')}>読了</button>
-          <button type="button" aria-pressed={bookFilter === 'unread'} onClick={() => changeBookFilter('unread')}>積読</button>
+          <button type="button" disabled={saving} aria-pressed={bookFilter === 'read'} onClick={() => changeBookFilter('read')}>読了</button>
+          <button type="button" disabled={saving} aria-pressed={bookFilter === 'unread'} onClick={() => changeBookFilter('unread')}>積読</button>
         </div>
         {!registrationOpen && bookFeedback}
         {!registrationOpen && bookError && bookStatus !== 'error' && <p role="alert">{bookError}</p>}
@@ -637,7 +637,7 @@ function App() {
                 <span className="book-summary-icon" aria-hidden="true">{expandedBookId === book.id ? '−' : '+'}</span>
               </button>
               {expandedBookId === book.id && (
-                <div className="book-details">
+                <fieldset className="book-details" disabled={saving}>
                   {book.status === 'read' ? (
                     <>
                       <p>評価 · {book.rating}/5</p>
@@ -672,7 +672,7 @@ function App() {
                     )}
                     <button type="button" onClick={() => deleteBook(book.id)} disabled={saving}>削除</button>
                   </div>
-                </div>
+                </fieldset>
               )}
             </li>
           ))}

@@ -207,6 +207,29 @@ describe('App', () => {
     expect(input).toHaveValue('保存するメモ')
   })
 
+  test.each(['memo', 'info', 'read'])('%s保存中はタブと詳細入力を無効にし、失敗後は入力を保つ', async (mode) => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'unread', memo: '' }])
+    await renderApp()
+    showBooks('積読')
+    openBook('雪国')
+    if (mode === 'info') fireEvent.click(screen.getByRole('button', { name: '編集', exact: true }))
+    if (mode === 'read') fireEvent.click(screen.getByRole('button', { name: '読了にする' }))
+    const input = screen.getByRole('textbox', { name: mode === 'info' ? '本のタイトル' : mode === 'read' ? '感想・メモ（任意）' : 'メモ（任意）' })
+    fireEvent.change(input, { target: { value: '保存する入力' } })
+    let rejectSave
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectSave = reject }))
+    fireEvent.click(screen.getByRole('button', { name: '保存', exact: true }))
+    const tabs = within(screen.getByRole('group', { name: '本の表示' }))
+    expect(tabs.getByRole('button', { name: '読了' })).toBeDisabled()
+    expect(tabs.getByRole('button', { name: '積読' })).toBeDisabled()
+    expect(input).toBeDisabled()
+    rejectSave(new Error('Temporary failure'))
+    await screen.findByRole('alert')
+    expect(input).toBeEnabled()
+    expect(input).toHaveValue('保存する入力')
+    expect(tabs.getByRole('button', { name: '読了' })).toBeEnabled()
+  })
+
   test('追加画面を開閉でき、閉じて開き直しても入力を保つ', async () => {
     await renderRegistrationApp()
     const dialog = screen.getByRole('dialog', { name: '本を追加' })
@@ -487,7 +510,7 @@ describe('App', () => {
       readDate: { precision: 'day', value: '2024-06-01' },
       memo: '',
     })
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     openRegistration()
     expect(within(screen.getByRole('group', { name: '登録時の状態' })).getByRole('button', { name: '積読' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.queryByRole('form', { name: '新しい本の読了記録' })).not.toBeInTheDocument()
