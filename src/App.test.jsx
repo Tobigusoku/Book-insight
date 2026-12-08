@@ -383,6 +383,103 @@ describe('App', () => {
     expect(screen.getByText('保存済み')).toBeInTheDocument()
   })
 
+  test.each([
+    ['unread', '別のメモ'], ['unread', '元のメモ'],
+    ['read', '別のメモ'], ['read', '元のメモ'],
+  ])('%sの保存失敗後に%sへ変更しても、失敗した値への再入力を自動保存できる', async (status, intermediateMemo) => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status, rating: status === 'read' ? 3 : undefined, readDate: null, memo: '元のメモ' }])
+    await renderApp()
+    if (status === 'unread') showBooks('積読')
+    openBook('雪国')
+    vi.useFakeTimers()
+    const input = screen.getByRole('textbox', { name: status === 'read' ? '感想・メモ（任意）' : 'メモ（任意）' })
+    failingMethod = 'PATCH'
+    fireEvent.change(input, { target: { value: '一度失敗したメモ' } })
+    await advanceAutoSave()
+    expect(screen.getByRole('alert')).toHaveTextContent('保存できませんでした')
+    fireEvent.change(input, { target: { value: intermediateMemo } })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await advanceAutoSave()
+    expect(apiBooks[0].memo).toBe(intermediateMemo)
+    expect(screen.getByText('保存済み')).toBeInTheDocument()
+    const calls = vi.mocked(fetch).mock.calls.length
+    fireEvent.change(input, { target: { value: '一度失敗したメモ' } })
+    expect(screen.queryByRole('button', { name: '再試行' })).not.toBeInTheDocument()
+    await advanceAutoSave()
+    expect(apiBooks[0].memo).toBe('一度失敗したメモ')
+    expect(fetch).toHaveBeenCalledTimes(calls + 1)
+    expect(screen.getByText('保存済み')).toBeInTheDocument()
+  })
+
+  test.each(['ready', 'error'])('一覧が%sでも未入力の読了登録をキャンセルできる', async (status) => {
+    if (status === 'error') failingMethod = 'GET'
+    await renderManualApp()
+    fireEvent.click(within(screen.getByRole('group', { name: '登録時の状態' })).getByRole('button', { name: '読了' }))
+    const form = screen.getByRole('form', { name: '新しい本の読了記録' })
+    expect(within(form).getByRole('button', { name: '追加' })).toBeDisabled()
+    expect(within(form).getByRole('button', { name: 'キャンセル' })).toBeEnabled()
+    fireEvent.click(within(form).getByRole('button', { name: 'キャンセル' }))
+    expect(screen.queryByRole('form', { name: '新しい本の読了記録' })).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'メモ（任意）' })).toBeInTheDocument()
+    expect(apiBooks).toHaveLength(0)
+  })
+
+  test('著者がない検索候補の読了登録も補完せずキャンセルできる', async () => {
+    searchFetch.mockResolvedValue({ ok: true, text: async () => '<rss><channel><item><title>雪国</title><guid>book-1</guid></item></channel></rss>' })
+    await renderRegistrationApp()
+    fireEvent.click(within(screen.getByRole('group', { name: '登録時の状態' })).getByRole('button', { name: '読了' }))
+    fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
+    fireEvent.click(screen.getByRole('button', { name: '検索', exact: true }))
+    fireEvent.click(await screen.findByRole('button', { name: '雪国を追加' }))
+    const form = screen.getByRole('form', { name: '新しい本の読了記録' })
+    expect(within(form).getByRole('button', { name: '追加' })).toBeDisabled()
+    expect(within(form).getByRole('button', { name: 'キャンセル' })).toBeEnabled()
+    fireEvent.click(within(form).getByRole('button', { name: 'キャンセル' }))
+    expect(screen.queryByRole('form', { name: '新しい本の読了記録' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '雪国を追加' })).toBeInTheDocument()
+    expect(apiBooks).toHaveLength(0)
+  })
+
+  test.each(['new', 'unread', 'read'])('%sの読了フォームは範囲外の年・日付を送信しない', async (mode) => {
+    if (mode === 'new') {
+      await renderManualApp()
+      fireEvent.change(screen.getByRole('textbox', { name: '本のタイトル' }), { target: { value: '雪国' } })
+      fireEvent.change(screen.getByRole('textbox', { name: '著者' }), { target: { value: '川端康成' } })
+      fireEvent.click(within(screen.getByRole('group', { name: '登録時の状態' })).getByRole('button', { name: '読了' }))
+    } else {
+      seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: mode, rating: mode === 'read' ? 3 : undefined, readDate: null }])
+      await renderApp()
+      if (mode === 'unread') showBooks('積読')
+      openBook('雪国')
+      if (mode === 'unread') fireEvent.click(screen.getByRole('button', { name: '読了にする' }))
+    }
+    vi.useFakeTimers()
+    const form = screen.getByRole('form', { name: mode === 'new' ? '新しい本の読了記録' : mode === 'read' ? '雪国の読了記録を編集' : '雪国の読了記録' })
+    const select = getReadDateSelect(form)
+    fireEvent.change(select, { target: { value: 'year' } })
+    fireEvent.change(within(form).getByLabelText('読了年'), { target: { value: '0000' } })
+    fireEvent.submit(form)
+    await advanceAutoSave()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    if (mode !== 'read') expect(within(form).getByRole('button', { name: mode === 'new' ? '追加' : '保存' })).toBeDisabled()
+    fireEvent.change(select, { target: { value: 'day' } })
+    const date = within(form).getByLabelText('読了日')
+    expect(date).toHaveAttribute('min', '0001-01-01')
+    expect(date).toHaveAttribute('max', '9999-12-31')
+    for (const value of ['0000-01-01', '10000-01-01', '']) {
+      fireEvent.change(date, { target: { value } })
+      fireEvent.submit(form)
+      await advanceAutoSave()
+      expect(fetch).toHaveBeenCalledTimes(1)
+    }
+    expect(confirm).not.toHaveBeenCalled()
+    fireEvent.change(select, { target: { value: 'year' } })
+    fireEvent.change(within(form).getByLabelText('読了年'), { target: { value: '2024' } })
+    if (mode === 'read') await advanceAutoSave()
+    else await act(async () => { fireEvent.click(within(form).getByRole('button', { name: mode === 'new' ? '追加' : '保存' })) })
+    expect(apiBooks[0]).toMatchObject({ status: 'read', readDate: { precision: 'year', value: '2024' } })
+  })
+
   test('年の入力途中では自動保存せず、4桁の有効な年か不明を選んでから保存する', async () => {
     seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'read', rating: 3, readDate: { precision: 'year', value: '2020' } }])
     await renderApp()
@@ -447,6 +544,10 @@ describe('App', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('削除できませんでした')
     expect(screen.getByRole('slider', { name: '評価' })).toBeEnabled()
     expect(screen.getByRole('button', { name: '本を追加' })).toBeEnabled()
+    const input = screen.getByRole('textbox', { name: '感想・メモ（任意）' })
+    fireEvent.change(input, { target: { value: '保存前に戻すメモ' } })
+    fireEvent.change(input, { target: { value: '' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('削除できませんでした')
   })
 
   test('追加画面を開閉でき、開き直すと検索タイトルと著者を空にする', async () => {

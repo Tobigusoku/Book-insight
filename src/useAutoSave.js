@@ -6,8 +6,11 @@ export function useAutoSave({ enabled, id, details, savedDetails, valid = true, 
   const dirty = enabled && signature !== savedSignature
   const [inFlight, setInFlight] = useState(false)
   const pending = enabled && (dirty || inFlight)
-  const [failedSignature, setFailedSignature] = useState(null)
+  const [failure, setFailure] = useState({ signature, failed: false })
   const save = useRef(onSave)
+
+  // A failure belongs to one unchanged draft, not every future occurrence of that value.
+  if (failure.signature !== signature) setFailure({ signature, failed: false })
 
   useEffect(() => { save.current = onSave }, [onSave])
 
@@ -27,22 +30,22 @@ export function useAutoSave({ enabled, id, details, savedDetails, valid = true, 
   }, [pending])
 
   useEffect(() => {
-    if (!dirty || !valid || saving || inFlight || failedSignature === signature) return
+    if (!dirty || !valid || saving || inFlight || failure.failed) return
     // Keep the same request scheduled across parent renders; only changed data restarts the timer.
     const timer = setTimeout(async () => {
       setInFlight(true)
       try {
         const success = await save.current(id, JSON.parse(signature))
-        if (!success) setFailedSignature(signature)
+        if (!success) setFailure({ signature, failed: true })
       } catch {
-        setFailedSignature(signature)
+        setFailure({ signature, failed: true })
       } finally {
         setInFlight(false)
       }
     }, 500)
     return () => clearTimeout(timer)
-  }, [dirty, valid, saving, inFlight, id, signature, savedSignature, failedSignature])
+  }, [dirty, valid, saving, inFlight, id, signature, savedSignature, failure.failed])
 
-  const status = inFlight ? 'saving' : !dirty ? 'saved' : !valid ? 'invalid' : failedSignature === signature ? 'error' : 'pending'
-  return { status, retry: () => setFailedSignature(null) }
+  const status = inFlight ? 'saving' : !dirty ? 'saved' : !valid ? 'invalid' : failure.failed ? 'error' : 'pending'
+  return { status, retry: () => setFailure({ signature, failed: false }) }
 }

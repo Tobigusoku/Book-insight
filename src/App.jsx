@@ -69,10 +69,11 @@ function BookInfoForm({ book, onSave, onCancel, canSave = true }) {
   )
 }
 
-function AutoSaveStatus({ status, onRetry }) {
-  if (status === 'invalid') return <p className="save-feedback" role="status">読了時期を選択してください</p>
+function AutoSaveStatus({ status, onRetry, errorMessage }) {
+  if (status === 'invalid') return <p className="save-feedback" role="status">有効な読了時期を入力してください</p>
   if (status === 'error') return (
     <div className="save-feedback">
+      <p role="alert">{errorMessage}</p>
       <p role="status">未保存の変更があります</p>
       <button type="button" onClick={onRetry}>再試行</button>
     </div>
@@ -95,7 +96,7 @@ function MemoForm({ book, onSave, canSave = true, onChange, onPendingChange, sav
           onChange(event.target.value)
         }} />
       </label>
-      <AutoSaveStatus status={autoSave.status} onRetry={autoSave.retry} />
+      <AutoSaveStatus status={autoSave.status} onRetry={autoSave.retry} errorMessage="メモを保存できませんでした" />
     </form>
   )
 }
@@ -120,7 +121,7 @@ function ReadBookForm({ book, onSave, onCancel, isNew = false, canSave = true, i
     : datePrecision === 'year'
       ? { precision: 'year', value: readYear }
       : null
-  const valid = (datePrecision !== 'day' || Boolean(readDay))
+  const valid = (datePrecision !== 'day' || (/^\d{4}-\d{2}-\d{2}$/.test(readDay) && !readDay.startsWith('0000-')))
     && (datePrecision !== 'year' || (/^\d{4}$/.test(readYear) && Number(readYear) > 0))
   const autoSave = useAutoSave({ enabled: inline, id: book.id,
     details: { rating: Number(rating), readDate, memo: memo.trim() },
@@ -129,9 +130,7 @@ function ReadBookForm({ book, onSave, onCancel, isNew = false, canSave = true, i
 
   const saveReadBook = (event) => {
     event.preventDefault()
-    if (!canSave || inline) return
-    if (datePrecision === 'day' && !readDay) return
-    if (datePrecision === 'year' && !/^\d{4}$/.test(readYear)) return
+    if (!canSave || inline || !valid) return
 
     onSave(book.id, { rating: Number(rating), readDate, memo: memo.trim() })
   }
@@ -151,7 +150,7 @@ function ReadBookForm({ book, onSave, onCancel, isNew = false, canSave = true, i
           読了日
           <span className="date-picker">
             <span aria-hidden="true">{readDay ? formatReadDate({ precision: 'day', value: readDay }).replace('読了日：', '') : '日付を選ぶ'}</span>
-            <input type="date" aria-label="読了日" value={readDay} onChange={(event) => setReadDay(event.target.value)} required />
+            <input type="date" aria-label="読了日" min="0001-01-01" max="9999-12-31" value={readDay} onChange={(event) => setReadDay(event.target.value)} required />
           </span>
         </label>
       )}
@@ -184,10 +183,10 @@ function ReadBookForm({ book, onSave, onCancel, isNew = false, canSave = true, i
         感想・メモ（任意）
         <textarea value={memo} onChange={(event) => setMemo(event.target.value)} />
       </label>
-      {inline ? <AutoSaveStatus status={autoSave.status} onRetry={autoSave.retry} /> : (
+      {inline ? <AutoSaveStatus status={autoSave.status} onRetry={autoSave.retry} errorMessage="読了記録を保存できませんでした" /> : (
         <div className="book-edit-actions">
-          <button type="submit" disabled={!canSave}>{isNew ? '追加' : '保存'}</button>
-          <button type="button" onClick={onCancel} disabled={!canSave}>キャンセル</button>
+          <button type="submit" disabled={!canSave || !valid}>{isNew ? '追加' : '保存'}</button>
+          <button type="button" onClick={onCancel} disabled={Boolean(saving)}>キャンセル</button>
         </div>
       )}
     </form>
@@ -446,7 +445,7 @@ function App() {
       setMemoDraft(null)
       return true
     } catch {
-      setBookError('読了記録を保存できませんでした。もう一度お試しください')
+      if (book.status === 'unread') setBookError('読了記録を保存できませんでした。もう一度お試しください')
       return false
     } finally {
       setSaving(false)
@@ -478,7 +477,6 @@ function App() {
       setMemoDraft(null)
       return true
     } catch {
-      setBookError('メモを保存できませんでした。もう一度お試しください')
       return false
     } finally {
       setSaving(false)
@@ -588,6 +586,7 @@ function App() {
                   onSave={(_id, details) => addBook({ title, author }, details)}
                   onCancel={() => setRegistrationStatus('unread')}
                   isNew
+                  saving={saving}
                   canSave={Boolean(title.trim() && author.trim() && !saving && bookStatus === 'ready')}
                 />
               )}
@@ -639,6 +638,7 @@ function App() {
                               onSave={(_id, details) => addBook({ ...book, author: book.author || candidateAuthor }, details)}
                               onCancel={() => setRegisteringBookKey(null)}
                               isNew
+                              saving={saving}
                               canSave={Boolean((book.author || candidateAuthor.trim()) && !saving && bookStatus === 'ready')}
                             />
                           ) : (
