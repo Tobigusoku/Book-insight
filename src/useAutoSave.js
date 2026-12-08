@@ -10,7 +10,7 @@ export function useAutoSave({ enabled, id, details, savedDetails, valid = true, 
   const save = useRef(onSave)
 
   // A failure belongs to one unchanged draft, not every future occurrence of that value.
-  if (failure.signature !== signature) setFailure({ signature, failed: false })
+  if (enabled && failure.signature !== signature) setFailure({ signature, failed: false })
 
   useEffect(() => { save.current = onSave }, [onSave])
 

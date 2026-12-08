@@ -183,6 +183,7 @@ function ReadBookForm({ book, onSave, onCancel, isNew = false, canSave = true, i
         感想・メモ（任意）
         <textarea value={memo} onChange={(event) => setMemo(event.target.value)} />
       </label>
+      {!inline && !valid && <AutoSaveStatus status="invalid" />}
       {inline ? <AutoSaveStatus status={autoSave.status} onRetry={autoSave.retry} errorMessage="読了記録を保存できませんでした" /> : (
         <div className="book-edit-actions">
           <button type="submit" disabled={!canSave || !valid}>{isNew ? '追加' : '保存'}</button>
