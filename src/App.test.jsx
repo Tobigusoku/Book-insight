@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import App from './App'
 
@@ -55,10 +55,35 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: `${title}の詳細を開く` }))
   }
 
+  const openBookOptions = (queries = screen) => {
+    const summary = queries.getByLabelText(/の操作$/)
+    if (!summary.closest('details').open) fireEvent.click(summary)
+  }
+
+  const editBookInfo = (queries = screen) => {
+    openBookOptions(queries)
+    fireEvent.click(queries.getByRole('button', { name: '本の情報を編集' }))
+  }
+
+  const deleteFromMenu = (queries = screen) => {
+    openBookOptions(queries)
+    fireEvent.click(queries.getByRole('button', { name: '削除' }))
+  }
+
+  const getReadDateSelect = (form) => {
+    const details = form.querySelector('.read-date-options')
+    if (details && !details.open) fireEvent.click(details.querySelector('summary'))
+    return within(form).getByRole('combobox', { name: '読了時期' })
+  }
+
   const getBookItem = (title) => screen.getByRole('button', { name: `${title}の詳細を開く` }).closest('li')
 
   const showBooks = (status) => {
     fireEvent.click(within(screen.getByRole('group', { name: '本の表示' })).getByRole('button', { name: status }))
+  }
+
+  const advanceAutoSave = async (milliseconds = 500) => {
+    await act(async () => { await vi.advanceTimersByTimeAsync(milliseconds) })
   }
 
   beforeEach(() => {
@@ -109,6 +134,93 @@ describe('App', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: '検索するタイトル' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '本を追加' })).toBeEnabled()
+    expect(screen.queryByRole('heading', { name: '登録した本' })).not.toBeInTheDocument()
+  })
+
+  test('読了の評価とメモは入力を止めて500ms後にまとめて自動保存する', async () => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'read', rating: 4, readDate: { precision: 'day', value: '2026-12-08' }, memo: '元の感想' }])
+    await renderApp()
+    openBook('雪国')
+    const form = screen.getByRole('form', { name: '雪国の読了記録を編集' })
+    const rating = within(form).getByRole('slider', { name: '評価' })
+    vi.useFakeTimers()
+    expect(rating).toHaveAttribute('min', '1')
+    expect(rating).toHaveAttribute('max', '5')
+    expect(rating).toHaveAttribute('step', '1')
+    expect(rating).toHaveValue('4')
+    expect(within(form).getByRole('textbox', { name: '感想・メモ（任意）' })).toHaveValue('元の感想')
+    expect(screen.queryByRole('button', { name: '読了記録を編集' })).not.toBeInTheDocument()
+    expect(within(form).getByText('読了日：2026年12月8日')).toBeInTheDocument()
+    expect(form.querySelector('.read-date-options')).not.toHaveAttribute('open')
+    expect(within(form).queryByRole('button', { name: '保存' })).not.toBeInTheDocument()
+    expect(within(form).queryByRole('button', { name: '変更を取り消す' })).not.toBeInTheDocument()
+    await advanceAutoSave()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    fireEvent.change(rating, { target: { value: '2' } })
+    expect(within(form).getByRole('status', { name: '評価の点数' })).toHaveTextContent('2/5')
+    expect(apiBooks[0].rating).toBe(4)
+    await advanceAutoSave(300)
+    fireEvent.change(within(form).getByRole('textbox', { name: '感想・メモ（任意）' }), { target: { value: '新しい感想' } })
+    await advanceAutoSave(499)
+    expect(apiBooks[0].rating).toBe(4)
+    await advanceAutoSave(1)
+    expect(apiBooks[0]).toMatchObject({ rating: 2, memo: '新しい感想' })
+    expect(within(form).getByText('保存済み')).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    [{ precision: 'day', value: '2020-02-03' }, '読了日：2020年2月3日'],
+    [{ precision: 'year', value: '2020' }, '読了年：2020年'],
+    [null, '読了時期：不明'],
+  ])('読了時期 %j を意味の分かる日本語で表示する', async (readDate, label) => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'read', rating: 3, readDate }])
+    await renderApp()
+    openBook('雪国')
+    expect(screen.getByText(label)).toBeInTheDocument()
+    expect(apiBooks[0].readDate).toEqual(readDate)
+  })
+
+  test('読了時期を不明に変更すると評価とメモと一緒に自動保存する', async () => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'read', rating: 3, readDate: { precision: 'day', value: '2020-02-03' }, memo: '元の感想' }])
+    await renderApp()
+    openBook('雪国')
+    const form = screen.getByRole('form', { name: '雪国の読了記録を編集' })
+    fireEvent.change(within(form).getByRole('slider', { name: '評価' }), { target: { value: '5' } })
+    fireEvent.change(within(form).getByRole('textbox', { name: '感想・メモ（任意）' }), { target: { value: '新しい感想' } })
+    fireEvent.change(getReadDateSelect(form), { target: { value: 'unknown' } })
+    await waitFor(() => expect(apiBooks[0]).toMatchObject({ rating: 5, memo: '新しい感想', readDate: null }))
+    expect(within(form).getByRole('slider', { name: '評価' })).toHaveValue('5')
+    expect(within(form).getByText('読了時期：不明')).toBeInTheDocument()
+  })
+
+  test('本の情報編集と削除は三点の操作メニューから開く', async () => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'read', rating: 3, readDate: null }])
+    await renderApp()
+    openBook('雪国')
+    expect(screen.getByLabelText('雪国の操作').closest('details')).not.toHaveAttribute('open')
+    editBookInfo()
+    expect(screen.getByRole('form', { name: '雪国のタイトルと著者を編集' })).toBeInTheDocument()
+    expect(screen.queryByRole('slider', { name: '評価' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }))
+    expect(screen.getByRole('slider', { name: '評価' })).toHaveValue('3')
+    expect(screen.getByLabelText('雪国の操作').closest('details')).not.toHaveAttribute('open')
+  })
+
+  test('常設の読了記録は保存失敗後もスライダーとメモを保って再試行できる', async () => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'read', rating: 3, readDate: null, memo: '' }])
+    await renderApp()
+    openBook('雪国')
+    fireEvent.change(screen.getByRole('slider', { name: '評価' }), { target: { value: '5' } })
+    fireEvent.change(screen.getByRole('textbox', { name: '感想・メモ（任意）' }), { target: { value: '新しい感想' } })
+    failingMethod = 'PATCH'
+    await screen.findByRole('alert')
+    expect(apiBooks[0].rating).toBe(3)
+    expect(screen.getByRole('slider', { name: '評価' })).toHaveValue('5')
+    expect(screen.getByRole('textbox', { name: '感想・メモ（任意）' })).toHaveValue('新しい感想')
+    fireEvent.click(screen.getByRole('button', { name: '再試行' }))
+    await waitFor(() => expect(apiBooks[0]).toMatchObject({ rating: 5, memo: '新しい感想' }))
   })
 
   test('手入力画面は検索を隠し、進行中だった検索の返答も表示しない', async () => {
@@ -136,11 +248,11 @@ describe('App', () => {
     openBook('雪国')
     vi.mocked(confirm).mockReturnValueOnce(false)
     const calls = vi.mocked(fetch).mock.calls.length
-    fireEvent.click(screen.getByRole('button', { name: '削除' }))
+    deleteFromMenu(screen)
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('雪国'))
     expect(fetch).toHaveBeenCalledTimes(calls)
     expect(apiBooks).toHaveLength(1)
-    fireEvent.click(screen.getByRole('button', { name: '削除' }))
+    deleteFromMenu(screen)
     await waitFor(() => expect(apiBooks).toHaveLength(0))
   })
 
@@ -151,6 +263,7 @@ describe('App', () => {
     openBook('雪国')
     expect(screen.getByRole('textbox', { name: 'メモ（任意）' })).toBeInTheDocument()
     fireEvent.change(screen.getByRole('textbox', { name: 'メモ（任意）' }), { target: { value: '途中のメモ' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: '読了にする' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: '読了にする' }))
     const form = screen.getByRole('form', { name: '雪国の読了記録' })
     expect(within(form).getByRole('textbox', { name: '感想・メモ（任意）' })).toHaveValue('途中のメモ')
@@ -175,44 +288,134 @@ describe('App', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
-  test('タブを往復すると未保存メモと編集状態を破棄し、古いメモが復活しない', async () => {
+  test('自動保存が終わるまではタブ・詳細・追加を切り替えず、保存後のメモを再表示する', async () => {
     seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'unread', memo: '保存済み' }])
     await renderApp()
     showBooks('積読')
     openBook('雪国')
-    fireEvent.change(screen.getByRole('textbox', { name: 'メモ（任意）' }), { target: { value: '破棄するメモ' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'メモ（任意）' }), { target: { value: '新しいメモ' } })
+    expect(screen.getByRole('button', { name: '本を追加' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '雪国の詳細を閉じる' })).toBeDisabled()
+    expect(within(screen.getByRole('group', { name: '本の表示' })).getByRole('button', { name: '読了' })).toBeDisabled()
+    await waitFor(() => expect(screen.getByRole('button', { name: '本を追加' })).toBeEnabled())
     showBooks('読了')
     showBooks('積読')
     expect(screen.queryByRole('textbox', { name: 'メモ（任意）' })).not.toBeInTheDocument()
     openBook('雪国')
-    expect(screen.getByRole('textbox', { name: 'メモ（任意）' })).toHaveValue('保存済み')
+    expect(screen.getByRole('textbox', { name: 'メモ（任意）' })).toHaveValue('新しいメモ')
     fireEvent.click(screen.getByRole('button', { name: '読了にする' }))
-    expect(screen.getByRole('textbox', { name: '感想・メモ（任意）' })).toHaveValue('保存済み')
+    expect(screen.getByRole('textbox', { name: '感想・メモ（任意）' })).toHaveValue('新しいメモ')
   })
 
-  test('メモ保存中は追加入力を抑止し、失敗したら再編集できる', async () => {
+  test('メモの保存中にも入力でき、古い応答で入力を上書きせず次の保存を直列に送る', async () => {
     seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'unread', memo: '' }])
     await renderApp()
     showBooks('積読')
     openBook('雪国')
     const input = screen.getByRole('textbox', { name: 'メモ（任意）' })
+    vi.useFakeTimers()
+    input.focus()
     fireEvent.change(input, { target: { value: '保存するメモ' } })
-    let rejectSave
-    vi.mocked(fetch).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectSave = reject }))
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    expect(input).toBeDisabled()
-    rejectSave(new Error('Temporary failure'))
-    await screen.findByRole('alert')
+    let resolveSave
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
+    await advanceAutoSave()
     expect(input).toBeEnabled()
-    expect(input).toHaveValue('保存するメモ')
+    fireEvent.change(input, { target: { value: '続けて入力したメモ' } })
+    await advanceAutoSave(1600)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      apiBooks[0].memo = '保存するメモ'
+      resolveSave(apiResponse(apiBooks[0]))
+    })
+    expect(input).toHaveValue('続けて入力したメモ')
+    await advanceAutoSave()
+    expect(apiBooks[0].memo).toBe('続けて入力したメモ')
+    expect(input).toHaveFocus()
+    expect(fetch).toHaveBeenCalledTimes(3)
   })
 
-  test.each(['memo', 'info', 'read'])('%s保存中はタブと詳細入力を無効にし、失敗後は入力を保つ', async (mode) => {
+  test('保存中に元のメモへ戻しても離脱を警告し、最終入力を保存する', async () => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'unread', memo: '元のメモ' }])
+    await renderApp()
+    showBooks('積読')
+    openBook('雪国')
+    vi.useFakeTimers()
+    const input = screen.getByRole('textbox', { name: 'メモ（任意）' })
+    let resolveSave
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
+    fireEvent.change(input, { target: { value: '途中のメモ' } })
+    await advanceAutoSave()
+    fireEvent.change(input, { target: { value: '元のメモ' } })
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(true)
+    expect(input).toBeEnabled()
+    expect(screen.getByRole('button', { name: '本を追加' })).toBeDisabled()
+    await act(async () => {
+      apiBooks[0].memo = '途中のメモ'
+      resolveSave(apiResponse(apiBooks[0]))
+    })
+    await advanceAutoSave()
+    expect(apiBooks[0].memo).toBe('元のメモ')
+    const savedLeaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(savedLeaving)
+    expect(savedLeaving.defaultPrevented).toBe(false)
+    expect(screen.getByRole('button', { name: '本を追加' })).toBeEnabled()
+  })
+
+  test('自動保存に失敗しても無限に再送せず、変更を保持して再試行する', async () => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'unread', memo: '元のメモ' }])
+    await renderApp()
+    showBooks('積読')
+    openBook('雪国')
+    vi.useFakeTimers()
+    failingMethod = 'PATCH'
+    fireEvent.change(screen.getByRole('textbox', { name: 'メモ（任意）' }), { target: { value: '新しいメモ' } })
+    await advanceAutoSave()
+    expect(screen.getByText('未保存の変更があります')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '本を追加' })).toBeDisabled()
+    await advanceAutoSave(8000)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(apiBooks[0].memo).toBe('元のメモ')
+    fireEvent.click(screen.getByRole('button', { name: '再試行' }))
+    await advanceAutoSave()
+    expect(apiBooks[0].memo).toBe('新しいメモ')
+    expect(screen.getByText('保存済み')).toBeInTheDocument()
+  })
+
+  test('年の入力途中では自動保存せず、4桁の有効な年か不明を選んでから保存する', async () => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'read', rating: 3, readDate: { precision: 'year', value: '2020' } }])
+    await renderApp()
+    openBook('雪国')
+    vi.useFakeTimers()
+    const form = screen.getByRole('form', { name: '雪国の読了記録を編集' })
+    const select = getReadDateSelect(form)
+    const year = within(form).getByLabelText('読了年')
+    for (const value of ['', '202', '0000']) {
+      fireEvent.change(year, { target: { value } })
+      await advanceAutoSave()
+      expect(fetch).toHaveBeenCalledTimes(1)
+    }
+    fireEvent.change(year, { target: { value: '2024' } })
+    await advanceAutoSave()
+    expect(apiBooks[0].readDate).toEqual({ precision: 'year', value: '2024' })
+    fireEvent.change(select, { target: { value: 'day' } })
+    const date = within(form).getByLabelText('読了日')
+    expect(date.closest('.date-picker')).toHaveTextContent('年')
+    fireEvent.change(date, { target: { value: '' } })
+    await advanceAutoSave()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    fireEvent.change(select, { target: { value: 'unknown' } })
+    await advanceAutoSave()
+    expect(apiBooks[0].readDate).toBeNull()
+  })
+
+  test.each(['info', 'read'])('%s保存中はタブと詳細入力を無効にし、失敗後は入力を保つ', async (mode) => {
     seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'unread', memo: '' }])
     await renderApp()
     showBooks('積読')
     openBook('雪国')
-    if (mode === 'info') fireEvent.click(screen.getByRole('button', { name: '編集', exact: true }))
+    if (mode === 'info') editBookInfo(screen)
     if (mode === 'read') fireEvent.click(screen.getByRole('button', { name: '読了にする' }))
     const input = screen.getByRole('textbox', { name: mode === 'info' ? '本のタイトル' : mode === 'read' ? '感想・メモ（任意）' : 'メモ（任意）' })
     fireEvent.change(input, { target: { value: '保存する入力' } })
@@ -230,10 +433,27 @@ describe('App', () => {
     expect(tabs.getByRole('button', { name: '読了' })).toBeEnabled()
   })
 
-  test('追加画面を開閉でき、閉じて開き直しても入力を保つ', async () => {
+  test('削除の通信中は自動保存とは区別して読了の入力欄も無効にする', async () => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'read', rating: 3, readDate: null }])
+    await renderApp()
+    openBook('雪国')
+    let resolveDelete
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise((resolve) => { resolveDelete = resolve }))
+    deleteFromMenu()
+    expect(screen.getByRole('slider', { name: '評価' })).toBeDisabled()
+    expect(screen.getByRole('textbox', { name: '感想・メモ（任意）' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '本を追加' })).toBeDisabled()
+    await act(async () => { resolveDelete(apiResponse({ error: 'Temporary failure' }, 503)) })
+    expect(screen.getByRole('alert')).toHaveTextContent('削除できませんでした')
+    expect(screen.getByRole('slider', { name: '評価' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '本を追加' })).toBeEnabled()
+  })
+
+  test('追加画面を開閉でき、開き直すと検索タイトルと著者を空にする', async () => {
     await renderRegistrationApp()
     const dialog = screen.getByRole('dialog', { name: '本を追加' })
     fireEvent.change(within(dialog).getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '検索する著者（任意）' }), { target: { value: '川端康成' } })
     expect(document.body.style.overflow).toBe('hidden')
 
     fireEvent.click(within(dialog).getByRole('button', { name: '追加画面を閉じる' }))
@@ -241,7 +461,36 @@ describe('App', () => {
     expect(document.body.style.overflow).toBe('')
 
     openRegistration()
-    expect(screen.getByRole('textbox', { name: '検索するタイトル' })).toHaveValue('雪国')
+    expect(screen.getByRole('textbox', { name: '検索するタイトル' })).toHaveValue('')
+    expect(screen.getByRole('textbox', { name: '検索する著者（任意）' })).toHaveValue('')
+  })
+
+  test('追加画面を開き直すと前回の検索候補を表示しない', async () => {
+    searchFetch.mockResolvedValue({ ok: true, text: async () => '<rss><channel><item><title>雪国</title><guid>book-1</guid></item></channel></rss>' })
+    await renderRegistrationApp()
+    fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
+    fireEvent.click(screen.getByRole('button', { name: '検索', exact: true }))
+    await screen.findByRole('button', { name: '雪国を追加' })
+    fireEvent.click(screen.getByRole('button', { name: '追加画面を閉じる' }))
+    openRegistration()
+    expect(screen.queryByRole('region', { name: '検索結果' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '検索', exact: true })).toBeDisabled()
+  })
+
+  test('閉じる前の検索が開き直した後に完了しても表示しない', async () => {
+    let resolveSearch
+    searchFetch.mockImplementation(() => new Promise((resolve) => { resolveSearch = resolve }))
+    await renderRegistrationApp()
+    fireEvent.change(screen.getByRole('textbox', { name: '検索するタイトル' }), { target: { value: '雪国' } })
+    fireEvent.click(screen.getByRole('button', { name: '検索', exact: true }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent(dialog, new Event('close'))
+    openRegistration()
+    const text = vi.fn(async () => '<rss><channel><item><title>雪国</title><guid>book-1</guid></item></channel></rss>')
+    resolveSearch({ ok: true, text })
+    await waitFor(() => expect(text).toHaveBeenCalledOnce())
+    expect(screen.getByRole('textbox', { name: '検索するタイトル' })).toHaveValue('')
+    expect(screen.queryByRole('region', { name: '検索結果' })).not.toBeInTheDocument()
   })
 
   test('一覧は読了を初期表示し、積読との間で切り替える', async () => {
@@ -412,32 +661,32 @@ describe('App', () => {
     fireEvent.change(within(memoForm).getByRole('textbox', { name: 'メモ（任意）' }), {
       target: { value: ' 読んでいる途中の感想 ' },
     })
-    fireEvent.click(within(memoForm).getByRole('button', { name: '保存' }))
 
     await waitFor(() => expect(apiBooks[0].memo).toBe('読んでいる途中の感想'))
-    expect(screen.getByRole('textbox', { name: 'メモ（任意）' })).toHaveValue('読んでいる途中の感想')
+    expect(screen.getByRole('textbox', { name: 'メモ（任意）' })).toHaveValue(' 読んでいる途中の感想 ')
     expect(apiBooks[0]).toMatchObject({ status: 'unread', memo: '読んでいる途中の感想' })
 
+    await waitFor(() => expect(screen.getByRole('button', { name: '読了にする' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: '読了にする' }))
     const readForm = screen.getByRole('form', { name: '雪国の読了記録' })
     expect(within(readForm).getByRole('textbox', { name: '感想・メモ（任意）' })).toHaveValue('読んでいる途中の感想')
     fireEvent.click(within(readForm).getByRole('button', { name: '保存' }))
 
-    expect(await screen.findByText('評価 · 3/5')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText('3/5')).toBeInTheDocument())
     expect(apiBooks[0]).toMatchObject({ status: 'read', memo: '読んでいる途中の感想' })
   })
 
-  test('積読のメモ編集をキャンセルしても保存済みのメモは変わらない', async () => {
+  test('積読のメモは保存・取消ボタンなしで空にする変更も自動保存する', async () => {
     seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'unread', memo: '元のメモ' }])
     await renderApp()
     showBooks('積読')
     openBook('雪国')
     const form = screen.getByRole('form', { name: '雪国のメモを編集' })
-    fireEvent.change(within(form).getByRole('textbox', { name: 'メモ（任意）' }), { target: { value: '変更後' } })
-    fireEvent.click(within(form).getByRole('button', { name: '元に戻す' }))
-
-    expect(screen.getByRole('textbox', { name: 'メモ（任意）' })).toHaveValue('元のメモ')
-    expect(apiBooks[0].memo).toBe('元のメモ')
+    expect(within(form).queryByRole('button', { name: '保存' })).not.toBeInTheDocument()
+    expect(within(form).queryByRole('button', { name: '変更を取り消す' })).not.toBeInTheDocument()
+    fireEvent.change(within(form).getByRole('textbox', { name: 'メモ（任意）' }), { target: { value: '' } })
+    await waitFor(() => expect(apiBooks[0].memo).toBe(''))
+    expect(screen.getByRole('textbox', { name: 'メモ（任意）' })).toHaveValue('')
   })
 
   test('積読のメモ保存に失敗したら編集内容を残して再試行できる', async () => {
@@ -448,13 +697,12 @@ describe('App', () => {
     const form = screen.getByRole('form', { name: '雪国のメモを編集' })
     fireEvent.change(within(form).getByRole('textbox', { name: 'メモ（任意）' }), { target: { value: '新しいメモ' } })
     failingMethod = 'PATCH'
-    fireEvent.click(within(form).getByRole('button', { name: '保存' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('メモを保存できませんでした')
     expect(within(form).getByRole('textbox', { name: 'メモ（任意）' })).toHaveValue('新しいメモ')
     expect(apiBooks[0].memo).toBe('元のメモ')
 
-    fireEvent.click(within(form).getByRole('button', { name: '保存' }))
+    fireEvent.click(within(form).getByRole('button', { name: '再試行' }))
     await waitFor(() => expect(apiBooks[0].memo).toBe('新しいメモ'))
     expect(screen.getByRole('textbox', { name: 'メモ（任意）' })).toHaveValue('新しいメモ')
   })
@@ -487,7 +735,7 @@ describe('App', () => {
     const form = screen.getByRole('form', { name: '新しい本の読了記録' })
     const addButton = within(form).getByRole('button', { name: '追加' })
     expect(addButton).toBeDisabled()
-    expect(within(form).getByRole('combobox', { name: '評価' })).toHaveValue('3')
+    expect(within(form).getByRole('slider', { name: '評価' })).toHaveValue('3')
     expect(within(form).getByLabelText('読了日')).toHaveValue('2024-06-01')
 
     fireEvent.change(screen.getByRole('textbox', { name: '本のタイトル' }), {
@@ -500,8 +748,8 @@ describe('App', () => {
     fireEvent.click(addButton)
 
     const bookItem = await screen.findByRole('listitem')
-    expect(within(bookItem).getByText('評価 · 3/5')).toBeInTheDocument()
-    expect(within(bookItem).getByText('2024-06-01')).toBeInTheDocument()
+    expect(within(bookItem).getByText('3/5')).toBeInTheDocument()
+    expect(within(bookItem).getByText('読了日：2024年6月1日')).toBeInTheDocument()
     expect(apiBooks[0]).toMatchObject({
       title: '銀河鉄道の夜',
       author: '宮沢賢治',
@@ -518,7 +766,7 @@ describe('App', () => {
     unmount()
     await renderApp()
     openBook('銀河鉄道の夜')
-    expect(screen.getByText('評価 · 3/5')).toBeInTheDocument()
+    expect(screen.getByText('3/5')).toBeInTheDocument()
   })
 
   test('読了として新規登録するとき年のみ・評価・メモを選べる', async () => {
@@ -532,10 +780,10 @@ describe('App', () => {
     fireEvent.click(within(screen.getByRole('group', { name: '登録時の状態' })).getByRole('button', { name: '読了' }))
 
     const form = screen.getByRole('form', { name: '新しい本の読了記録' })
-    fireEvent.change(within(form).getByRole('combobox', { name: '評価' }), {
+    fireEvent.change(within(form).getByRole('slider', { name: '評価' }), {
       target: { value: '5' },
     })
-    fireEvent.change(within(form).getByRole('combobox', { name: '読了時期' }), {
+    fireEvent.change(getReadDateSelect(form), {
       target: { value: 'year' },
     })
     fireEvent.change(within(form).getByLabelText('読了年'), {
@@ -546,8 +794,8 @@ describe('App', () => {
     })
     fireEvent.click(within(form).getByRole('button', { name: '追加' }))
 
-    expect(await screen.findByText('評価 · 5/5')).toBeInTheDocument()
-    expect(screen.getByText('2019年')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText('5/5')).toBeInTheDocument())
+    expect(screen.getByText('読了年：2019年')).toBeInTheDocument()
     expect(screen.getByText('また読みたい')).toBeInTheDocument()
     expect(apiBooks[0]).toMatchObject({
       status: 'read',
@@ -603,7 +851,7 @@ describe('App', () => {
 
     const firstBook = getBookItem('銀河鉄道の夜')
     openBook('銀河鉄道の夜')
-    fireEvent.click(within(firstBook).getByRole('button', { name: '削除' }))
+    deleteFromMenu(within(firstBook))
 
     await waitFor(() => expect(screen.queryByText('銀河鉄道の夜 / 宮沢賢治')).not.toBeInTheDocument())
     expect(screen.getByText('こころ / 夏目漱石')).toBeInTheDocument()
@@ -654,7 +902,7 @@ describe('App', () => {
 
     const bookToDelete = getBookItem('こころ')
     openBook('こころ')
-    fireEvent.click(within(bookToDelete).getByRole('button', { name: '削除' }))
+    deleteFromMenu(within(bookToDelete))
 
     await waitFor(() => expect(apiBooks.map((book) => book.title))
       .toEqual(['銀河鉄道の夜', '人間失格']))
@@ -680,12 +928,12 @@ describe('App', () => {
     const firstBook = getBookItem('こころ')
 
     expect(within(firstBook).getByRole('button', { name: 'こころの詳細を開く' })).toHaveAttribute('aria-expanded', 'false')
-    expect(within(firstBook).queryByText('評価 · 5/5')).not.toBeInTheDocument()
+    expect(within(firstBook).queryByText('5/5')).not.toBeInTheDocument()
     expect(within(firstBook).queryByText('読後の感想')).not.toBeInTheDocument()
 
     openBook('こころ')
     expect(within(firstBook).getByRole('button', { name: 'こころの詳細を閉じる' })).toHaveAttribute('aria-expanded', 'true')
-    expect(within(firstBook).getByText('評価 · 5/5')).toBeInTheDocument()
+    expect(within(firstBook).getByText('5/5')).toBeInTheDocument()
     expect(within(firstBook).getByText('読後の感想')).toBeInTheDocument()
 
     showBooks('積読')
@@ -734,12 +982,12 @@ describe('App', () => {
     const bookItem = await screen.findByRole('listitem')
     fireEvent.click(within(bookItem).getByRole('button', { name: '読了にする' }))
     const form = within(bookItem).getByRole('form', { name: '銀河鉄道の夜の読了記録' })
-    expect(within(form).getByRole('combobox', { name: '評価' })).toHaveValue('3')
+    expect(within(form).getByRole('slider', { name: '評価' })).toHaveValue('3')
     expect(within(form).getByLabelText('読了日')).toHaveValue('2024-06-01')
     fireEvent.click(within(form).getByRole('button', { name: '保存' }))
 
-    expect(await within(bookItem).findByText('評価 · 3/5')).toBeInTheDocument()
-    expect(within(bookItem).getByText('2024-06-01')).toBeInTheDocument()
+    await waitFor(() => expect(within(bookItem).getByText('3/5')).toBeInTheDocument())
+    expect(within(bookItem).getByText('読了日：2024年6月1日')).toBeInTheDocument()
     expect(within(bookItem).queryByRole('button', { name: '読了にする' })).not.toBeInTheDocument()
     expect(apiBooks[0]).toMatchObject({
       status: 'read',
@@ -751,8 +999,8 @@ describe('App', () => {
     unmount()
     await renderApp()
     openBook('銀河鉄道の夜')
-    expect(screen.getByText('評価 · 3/5')).toBeInTheDocument()
-    expect(screen.getByText('2024-06-01')).toBeInTheDocument()
+    expect(screen.getByText('3/5')).toBeInTheDocument()
+    expect(screen.getByText('読了日：2024年6月1日')).toBeInTheDocument()
   })
 
   test('読了時期を年のみで記録し、評価と感想も保存できる', async () => {
@@ -766,10 +1014,10 @@ describe('App', () => {
     openBook('こころ')
     fireEvent.click(within(bookItem).getByRole('button', { name: '読了にする' }))
     const form = within(bookItem).getByRole('form', { name: 'こころの読了記録' })
-    fireEvent.change(within(form).getByRole('combobox', { name: '評価' }), {
+    fireEvent.change(within(form).getByRole('slider', { name: '評価' }), {
       target: { value: '5' },
     })
-    fireEvent.change(within(form).getByRole('combobox', { name: '読了時期' }), {
+    fireEvent.change(getReadDateSelect(form), {
       target: { value: 'year' },
     })
     fireEvent.change(within(form).getByLabelText('読了年'), {
@@ -780,8 +1028,8 @@ describe('App', () => {
     })
     fireEvent.click(within(form).getByRole('button', { name: '保存' }))
 
-    expect(await within(bookItem).findByText('評価 · 5/5')).toBeInTheDocument()
-    expect(within(bookItem).getByText('2020年')).toBeInTheDocument()
+    await waitFor(() => expect(within(bookItem).getByText('5/5')).toBeInTheDocument())
+    expect(within(bookItem).getByText('読了年：2020年')).toBeInTheDocument()
     expect(within(bookItem).getByText('また読みたい')).toBeInTheDocument()
     expect(apiBooks[0]).toMatchObject({
       status: 'read',
@@ -814,7 +1062,7 @@ describe('App', () => {
     expect(within(reopenedForm).queryByLabelText('読了日')).not.toBeInTheDocument()
     fireEvent.click(within(reopenedForm).getByRole('button', { name: '保存' }))
 
-    expect(await within(bookItem).findByText('読了時期不明')).toBeInTheDocument()
+    await waitFor(() => expect(within(bookItem).getByText('読了時期：不明')).toBeInTheDocument())
     expect(apiBooks[0].readDate).toBeNull()
   })
 
@@ -828,7 +1076,7 @@ describe('App', () => {
     openBook('雪国')
     fireEvent.click(screen.getByRole('button', { name: '読了にする' }))
     const form = screen.getByRole('form', { name: '雪国の読了記録' })
-    fireEvent.change(within(form).getByRole('combobox', { name: '読了時期' }), {
+    fireEvent.change(getReadDateSelect(form), {
       target: { value: 'year' },
     })
     fireEvent.change(within(form).getByLabelText('読了年'), { target: { value: '' } })
@@ -851,7 +1099,7 @@ describe('App', () => {
     fireEvent.click(within(firstBook).getByRole('button', { name: '読了にする' }))
     fireEvent.click(within(firstBook).getByRole('button', { name: '保存' }))
 
-    expect(await within(firstBook).findByText('評価 · 3/5')).toBeInTheDocument()
+    await waitFor(() => expect(within(firstBook).getByText('3/5')).toBeInTheDocument())
     expect(within(screen.getByRole('group', { name: '本の表示' })).getByRole('button', { name: '読了' }))
       .toHaveAttribute('aria-pressed', 'true')
     showBooks('積読')
@@ -879,17 +1127,16 @@ describe('App', () => {
 
     const firstBook = getBookItem('こころ')
     openBook('こころ')
-    fireEvent.click(within(firstBook).getByRole('button', { name: '読了記録を編集' }))
     const form = within(firstBook).getByRole('form', { name: 'こころの読了記録を編集' })
-    expect(within(form).getByRole('combobox', { name: '評価' })).toHaveValue('5')
-    expect(within(form).getByRole('combobox', { name: '読了時期' })).toHaveValue('year')
+    expect(within(form).getByRole('slider', { name: '評価' })).toHaveValue('5')
+    expect(getReadDateSelect(form)).toHaveValue('year')
     expect(within(form).getByLabelText('読了年')).toHaveValue('2018')
     expect(within(form).getByRole('textbox', { name: '感想・メモ（任意）' })).toHaveValue('前の感想')
 
-    fireEvent.change(within(form).getByRole('combobox', { name: '評価' }), {
+    fireEvent.change(within(form).getByRole('slider', { name: '評価' }), {
       target: { value: '2' },
     })
-    fireEvent.change(within(form).getByRole('combobox', { name: '読了時期' }), {
+    fireEvent.change(getReadDateSelect(form), {
       target: { value: 'day' },
     })
     fireEvent.change(within(form).getByLabelText('読了日'), {
@@ -898,11 +1145,12 @@ describe('App', () => {
     fireEvent.change(within(form).getByRole('textbox', { name: '感想・メモ（任意）' }), {
       target: { value: ' 新しい感想 ' },
     })
-    fireEvent.click(within(form).getByRole('button', { name: '保存' }))
 
-    expect(await within(firstBook).findByText('評価 · 2/5')).toBeInTheDocument()
-    expect(within(firstBook).getByText('2023-04-05')).toBeInTheDocument()
-    expect(within(firstBook).getByText('新しい感想')).toBeInTheDocument()
+    await waitFor(() => expect(apiBooks[0].memo).toBe('新しい感想'))
+    expect(within(firstBook).getByText('2/5')).toBeInTheDocument()
+    expect(within(firstBook).getByText('読了日：2023年4月5日')).toBeInTheDocument()
+    expect(within(firstBook).getByRole('textbox', { name: '感想・メモ（任意）' })).toHaveValue(' 新しい感想 ')
+    await waitFor(() => expect(screen.getByRole('button', { name: '本を追加' })).toBeEnabled())
     showBooks('積読')
     const secondBook = getBookItem('雪国')
     openBook('雪国')
@@ -919,11 +1167,11 @@ describe('App', () => {
     unmount()
     await renderApp()
     openBook('こころ')
-    expect(screen.getByText('評価 · 2/5')).toBeInTheDocument()
+    expect(screen.getByText('2/5')).toBeInTheDocument()
     expect(screen.getByText('新しい感想')).toBeInTheDocument()
   })
 
-  test('読了済みの編集をキャンセルすると保存済みの値を保つ', async () => {
+  test('自動保存前に元の値へ手で戻した場合は更新APIを呼ばない', async () => {
     seedBooks([
       {
         id: 1,
@@ -936,25 +1184,27 @@ describe('App', () => {
       },
     ])
     await renderApp()
+    vi.useFakeTimers()
 
     openBook('雪国')
-    fireEvent.click(screen.getByRole('button', { name: '読了記録を編集' }))
     const form = screen.getByRole('form', { name: '雪国の読了記録を編集' })
-    expect(within(form).getByRole('combobox', { name: '読了時期' })).toHaveValue('unknown')
-    fireEvent.change(within(form).getByRole('combobox', { name: '評価' }), {
+    expect(getReadDateSelect(form)).toHaveValue('unknown')
+    fireEvent.change(within(form).getByRole('slider', { name: '評価' }), {
       target: { value: '4' },
     })
     fireEvent.change(within(form).getByRole('textbox', { name: '感想・メモ（任意）' }), {
       target: { value: '保存しない感想' },
     })
-    fireEvent.click(within(form).getByRole('button', { name: 'キャンセル' }))
+    fireEvent.change(within(form).getByRole('slider', { name: '評価' }), { target: { value: '3' } })
+    fireEvent.change(within(form).getByRole('textbox', { name: '感想・メモ（任意）' }), { target: { value: '元の感想' } })
+    await advanceAutoSave()
 
-    expect(screen.getByText('評価 · 3/5')).toBeInTheDocument()
+    expect(screen.getByText('3/5')).toBeInTheDocument()
     expect(screen.getByText('元の感想')).toBeInTheDocument()
     expect(apiBooks[0].rating).toBe(3)
-    fireEvent.click(screen.getByRole('button', { name: '読了記録を編集' }))
-    expect(screen.getByRole('combobox', { name: '評価' })).toHaveValue('3')
+    expect(screen.getByRole('slider', { name: '評価' })).toHaveValue('3')
     expect(screen.getByRole('textbox', { name: '感想・メモ（任意）' })).toHaveValue('元の感想')
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   test('タイトルと著者を編集し、読了記録を保ったまま保存できる', async () => {
@@ -974,7 +1224,7 @@ describe('App', () => {
 
     const firstBook = getBookItem('こころ')
     openBook('こころ')
-    fireEvent.click(within(firstBook).getByRole('button', { name: '編集' }))
+    editBookInfo(within(firstBook))
     const form = within(firstBook).getByRole('form', { name: 'こころのタイトルと著者を編集' })
     expect(within(form).getByRole('textbox', { name: '本のタイトル' })).toHaveValue('こころ')
     expect(within(form).getByRole('textbox', { name: '著者' })).toHaveValue('夏目漱石')
@@ -987,7 +1237,7 @@ describe('App', () => {
     fireEvent.click(within(form).getByRole('button', { name: '保存' }))
 
     expect(await within(firstBook).findByText('こころ 改訂版 / 夏目 漱石')).toBeInTheDocument()
-    expect(within(firstBook).getByText('評価 · 5/5')).toBeInTheDocument()
+    expect(within(firstBook).getByText('5/5')).toBeInTheDocument()
     expect(within(firstBook).getByText('印象に残った')).toBeInTheDocument()
     showBooks('積読')
     const secondBook = getBookItem('雪国')
@@ -1014,7 +1264,7 @@ describe('App', () => {
     showBooks('積読')
 
     openBook('雪国')
-    fireEvent.click(screen.getByRole('button', { name: '編集' }))
+    editBookInfo(screen)
     const form = screen.getByRole('form', { name: '雪国のタイトルと著者を編集' })
     const titleInput = within(form).getByRole('textbox', { name: '本のタイトル' })
     const authorInput = within(form).getByRole('textbox', { name: '著者' })
@@ -1029,28 +1279,32 @@ describe('App', () => {
     fireEvent.click(within(form).getByRole('button', { name: 'キャンセル' }))
 
     expect(screen.getByText('雪国 / 川端康成')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '編集' }))
+    editBookInfo(screen)
     const reopenedForm = screen.getByRole('form', { name: '雪国のタイトルと著者を編集' })
     expect(within(reopenedForm).getByRole('textbox', { name: '本のタイトル' })).toHaveValue('雪国')
     expect(within(reopenedForm).getByRole('textbox', { name: '著者' })).toHaveValue('川端康成')
   })
 
-  test('タイトル編集を開くと未保存の読了フォームは閉じる', async () => {
+  test('読了記録の自動保存前は情報編集を開かず、保存後に切り替える', async () => {
     seedBooks([
       { id: 1, title: 'こころ', author: '夏目漱石', status: 'read', rating: 3, readDate: null, memo: '元のメモ' },
     ])
     await renderApp()
 
     openBook('こころ')
-    fireEvent.click(screen.getByRole('button', { name: '読了記録を編集' }))
     fireEvent.change(screen.getByRole('textbox', { name: '感想・メモ（任意）' }), {
       target: { value: '未保存のメモ' },
     })
-    fireEvent.click(screen.getByRole('button', { name: '編集' }))
+    editBookInfo(screen)
+
+    expect(screen.queryByRole('form', { name: 'こころのタイトルと著者を編集' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('こころの操作')).toHaveAttribute('aria-disabled', 'true')
+    await waitFor(() => expect(screen.getByLabelText('こころの操作')).toHaveAttribute('aria-disabled', 'false'))
+    editBookInfo(screen)
 
     expect(screen.queryByRole('form', { name: 'こころの読了記録を編集' })).not.toBeInTheDocument()
     expect(screen.getByRole('form', { name: 'こころのタイトルと著者を編集' })).toBeInTheDocument()
-    expect(apiBooks[0].memo).toBe('元のメモ')
+    expect(apiBooks[0].memo).toBe('未保存のメモ')
   })
 
   test('本を検索して候補から読了として登録できる', async () => {
@@ -1364,7 +1618,7 @@ describe('App', () => {
     const results = await within(screen.getByRole('dialog', { name: '本を追加' })).findAllByRole('button', { name: /を追加$/ })
     expect(results.map((button) => button.getAttribute('aria-label')))
       .toEqual(['何者を追加', '何者になるを追加', '彼は何者だったのかを追加', 'あなたは何者かを追加'])
-    expect(new URL(fetchMock.mock.calls[0][0]).searchParams.get('cnt')).toBe('200')
+    expect(new URL(fetchMock.mock.calls[0][0]).searchParams.get('cnt')).toBe('50')
     expect(new URL(fetchMock.mock.calls[0][0]).searchParams.has('creator')).toBe(false)
   })
 
@@ -1464,7 +1718,7 @@ describe('App', () => {
     await renderApp()
     openBook('雪国')
     failingMethod = 'DELETE'
-    fireEvent.click(screen.getByRole('button', { name: '削除', exact: true }))
+    deleteFromMenu(screen)
     expect(await screen.findByRole('alert')).toHaveTextContent('削除できませんでした')
 
     openRegistration()
@@ -1480,7 +1734,7 @@ describe('App', () => {
     const status = within(screen.getByRole('group', { name: '登録時の状態' }))
     fireEvent.click(status.getByRole('button', { name: '読了' }))
     const form = screen.getByRole('form', { name: '新しい本の読了記録' })
-    fireEvent.change(within(form).getByRole('combobox', { name: '評価' }), { target: { value: '5' } })
+    fireEvent.change(within(form).getByRole('slider', { name: '評価' }), { target: { value: '5' } })
     fireEvent.change(within(form).getByRole('textbox', { name: '感想・メモ（任意）' }), { target: { value: '保存したいメモ' } })
     let rejectPost
     vi.mocked(fetch).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPost = reject }))
@@ -1490,7 +1744,7 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: '検索に戻る' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: '検索', exact: true })).not.toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: '本のタイトル' })).toBeDisabled()
-    expect(within(form).getByRole('combobox', { name: '評価' })).toBeDisabled()
+    expect(within(form).getByRole('slider', { name: '評価' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '追加画面を閉じる' })).toBeDisabled()
     const dialog = screen.getByRole('dialog', { name: '手入力で登録' })
     const savingCancel = new Event('cancel', { cancelable: true })
@@ -1501,7 +1755,7 @@ describe('App', () => {
     rejectPost(new Error('Temporary failure'))
     expect(await screen.findByRole('alert')).toHaveTextContent('登録できませんでした')
     expect(status.getByRole('button', { name: '積読' })).toBeEnabled()
-    expect(within(form).getByRole('combobox', { name: '評価' })).toHaveValue('5')
+    expect(within(form).getByRole('slider', { name: '評価' })).toHaveValue('5')
     expect(within(form).getByRole('textbox', { name: '感想・メモ（任意）' })).toHaveValue('保存したいメモ')
 
     const idleCancel = new Event('cancel', { cancelable: true })
@@ -1527,7 +1781,7 @@ describe('App', () => {
     expect(apiBooks[0].status).toBe('unread')
 
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    expect(await screen.findByText('評価 · 3/5')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText('3/5')).toBeInTheDocument())
   })
 
   test('削除に失敗したら本を残し、再試行で削除する', async () => {
@@ -1537,12 +1791,12 @@ describe('App', () => {
     openBook('雪国')
     failingMethod = 'DELETE'
 
-    fireEvent.click(screen.getByRole('button', { name: '削除' }))
+    deleteFromMenu(screen)
     expect(await screen.findByRole('alert')).toHaveTextContent('削除できませんでした')
     expect(screen.getByText('雪国 / 川端康成')).toBeInTheDocument()
     expect(apiBooks).toHaveLength(1)
 
-    fireEvent.click(screen.getByRole('button', { name: '削除' }))
+    deleteFromMenu(screen)
     await waitFor(() => expect(screen.queryByText('雪国 / 川端康成')).not.toBeInTheDocument())
     expect(apiBooks).toEqual([])
   })
