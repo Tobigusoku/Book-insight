@@ -23,12 +23,11 @@ function formatReadDate(readDate) {
   return `読了日：${year}年${Number(month)}月${Number(day)}日`
 }
 
-function BookCover({ book, fallback, onMissing }) {
+function BookCover({ book, fallback, onMissing, onFallbackError }) {
   const [failed, setFailed] = useState(false)
-  const [fallbackFailed, setFallbackFailed] = useState(false)
-  const source = failed ? fallback?.coverUrl : book.coverUrl
+  const source = failed || fallback !== undefined ? fallback?.coverUrl : book.coverUrl
 
-  if (!source || fallbackFailed) {
+  if (!source) {
     const loading = failed && fallback === undefined && getCoverIsbn(book.coverUrl)
     return <span className="cover-placeholder">{loading ? '書影取得中…' : '書影なし'}</span>
   }
@@ -38,7 +37,7 @@ function BookCover({ book, fallback, onMissing }) {
       src={source}
       alt={`${book.title}の書影`}
       onError={() => {
-        if (failed) setFallbackFailed(true)
+        if (fallback?.coverUrl) onFallbackError(book.coverUrl)
         else {
           setFailed(true)
           onMissing(book.coverUrl)
@@ -254,6 +253,9 @@ function App() {
     } catch {
       setGoogleCovers((current) => ({ ...current, [coverUrl]: null }))
     }
+  }
+  const markCoverUnavailable = (coverUrl) => {
+    setGoogleCovers((current) => ({ ...current, [coverUrl]: null }))
   }
   const visibleBooks = books
     .filter((book) => book.status === bookFilter)
@@ -640,7 +642,7 @@ function App() {
                 <ul>
                   {searchResults.map((book) => (
                     <li key={book.key}>
-                      <BookCover key={book.coverUrl} book={book} fallback={googleCovers[book.coverUrl]} onMissing={resolveMissingCover} />
+                      <BookCover key={book.coverUrl} book={book} fallback={googleCovers[book.coverUrl]} onMissing={resolveMissingCover} onFallbackError={markCoverUnavailable} />
                       <div>
                         <h3>{book.title}</h3>
                         {book.author && <p>{book.author}</p>}
@@ -711,7 +713,7 @@ function App() {
                 onClick={() => toggleBookDetails(book.id)}
                 disabled={interactionLocked}
               >
-                <BookCover key={book.coverUrl} book={book} fallback={googleCovers[book.coverUrl]} onMissing={resolveMissingCover} />
+                <BookCover key={book.coverUrl} book={book} fallback={googleCovers[book.coverUrl]} onMissing={resolveMissingCover} onFallbackError={markCoverUnavailable} />
                 <span className="book-summary-title">{book.author ? `${book.title} / ${book.author}` : book.title}</span>
                 <span className="book-summary-icon" aria-hidden="true">{expandedBookId === book.id ? '−' : '+'}</span>
               </button>
