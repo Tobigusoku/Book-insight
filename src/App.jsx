@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createBook, getBooks, removeBook, updateBook } from './bookApi'
 import { useAutoSave } from './useAutoSave'
+import { getCoverIsbn, getGoogleBookCover } from './bookCoverApi'
 import './App.css'
 
 const dcNamespace = 'http://purl.org/dc/elements/1.1/'
@@ -22,19 +23,37 @@ function formatReadDate(readDate) {
   return `読了日：${year}年${Number(month)}月${Number(day)}日`
 }
 
-function BookCover({ book }) {
+function BookCover({ book, fallback, onMissing }) {
   const [failed, setFailed] = useState(false)
+  const [fallbackFailed, setFallbackFailed] = useState(false)
+  const source = failed ? fallback?.coverUrl : book.coverUrl
 
-  if (!book.coverUrl || failed) {
-    return <span className="cover-placeholder">書影なし</span>
+  if (!source || fallbackFailed) {
+    const loading = failed && fallback === undefined && getCoverIsbn(book.coverUrl)
+    return <span className="cover-placeholder">{loading ? '書影取得中…' : '書影なし'}</span>
   }
 
   return (
     <img
-      src={book.coverUrl}
+      src={source}
       alt={`${book.title}の書影`}
-      onError={() => setFailed(true)}
+      onError={() => {
+        if (failed) setFallbackFailed(true)
+        else {
+          setFailed(true)
+          onMissing(book.coverUrl)
+        }
+      }}
     />
+  )
+}
+
+function CoverAttribution({ cover }) {
+  if (!cover?.coverUrl || !cover.infoUrl) return null
+  return (
+    <a className="cover-attribution" href={cover.infoUrl} target="_blank" rel="noopener noreferrer" aria-label="Google Booksで本の情報を見る">
+      <img src="https://books.google.com/googlebooks/images/poweredby.png" alt="Powered by Google" />
+    </a>
   )
 }
 
@@ -215,6 +234,7 @@ function App() {
   const [editingInfoBookId, setEditingInfoBookId] = useState(null)
   const [memoDraft, setMemoDraft] = useState(null)
   const [books, setBooks] = useState([])
+  const [googleCovers, setGoogleCovers] = useState({})
   const [bookFilter, setBookFilter] = useState('read')
   const [bookStatus, setBookStatus] = useState('loading')
   const [bookError, setBookError] = useState('')
@@ -224,6 +244,17 @@ function App() {
   const interactionLocked = saving || autoSavePending
   const [reloadBooks, setReloadBooks] = useState(0)
   const latestSearch = useRef(0)
+
+  const resolveMissingCover = async (coverUrl) => {
+    const isbn = getCoverIsbn(coverUrl)
+    if (!isbn || Object.hasOwn(googleCovers, coverUrl)) return
+    try {
+      const cover = await getGoogleBookCover(isbn)
+      setGoogleCovers((current) => ({ ...current, [coverUrl]: cover }))
+    } catch {
+      setGoogleCovers((current) => ({ ...current, [coverUrl]: null }))
+    }
+  }
   const visibleBooks = books
     .filter((book) => book.status === bookFilter)
     .sort((a, b) => {
@@ -609,7 +640,7 @@ function App() {
                 <ul>
                   {searchResults.map((book) => (
                     <li key={book.key}>
-                      <BookCover book={book} />
+                      <BookCover key={book.coverUrl} book={book} fallback={googleCovers[book.coverUrl]} onMissing={resolveMissingCover} />
                       <div>
                         <h3>{book.title}</h3>
                         {book.author && <p>{book.author}</p>}
@@ -625,6 +656,7 @@ function App() {
                       }} aria-label={`${book.title}${book.publisher ? `（${book.publisher}）` : ''}を追加`}>
                         追加
                       </button>
+                      <CoverAttribution cover={googleCovers[book.coverUrl]} />
                       {registeringBookKey === book.key && (
                         <div className="candidate-registration">
                           {!book.author && (
@@ -679,10 +711,11 @@ function App() {
                 onClick={() => toggleBookDetails(book.id)}
                 disabled={interactionLocked}
               >
-                <BookCover book={book} />
+                <BookCover key={book.coverUrl} book={book} fallback={googleCovers[book.coverUrl]} onMissing={resolveMissingCover} />
                 <span className="book-summary-title">{book.author ? `${book.title} / ${book.author}` : book.title}</span>
                 <span className="book-summary-icon" aria-hidden="true">{expandedBookId === book.id ? '−' : '+'}</span>
               </button>
+              <CoverAttribution cover={googleCovers[book.coverUrl]} />
               {expandedBookId === book.id && (
                 <fieldset className="book-details" disabled={saving && !autoSavePending}>
                   <details className="book-options">

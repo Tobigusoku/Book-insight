@@ -1,5 +1,6 @@
 import express from 'express'
 import { createBookRepository } from './bookRepository.js'
+import { createBookCoverRouter } from './bookCover.js'
 
 function isValidCoverUrl(value) {
   if (value === null) return true
@@ -34,6 +35,7 @@ export function createApp(pool) {
   const books = createBookRepository(pool)
 
   app.use(express.json({ strict: false }))
+  app.use('/api/book-covers', createBookCoverRouter())
 
   app.get('/api/books', async (_req, res) => {
     return res.json(await books.list())

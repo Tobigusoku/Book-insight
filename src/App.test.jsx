@@ -16,6 +16,7 @@ describe('App', () => {
   let apiBooks
   let nextId
   let searchFetch
+  let coverFetch
   let failingMethod
 
   const seedBooks = (books) => {
@@ -93,7 +94,9 @@ describe('App', () => {
     nextId = 1
     failingMethod = null
     searchFetch = vi.fn()
+    coverFetch = vi.fn().mockResolvedValue(apiResponse({ coverUrl: null, infoUrl: null }))
     vi.stubGlobal('fetch', vi.fn(async (input, options = {}) => {
+      if (String(input).startsWith('/api/book-covers/')) return coverFetch(input, options)
       if (!String(input).startsWith('/api/books')) return searchFetch(input, options)
       const method = options.method || 'GET'
       if (failingMethod === method) {
@@ -135,6 +138,69 @@ describe('App', () => {
     expect(screen.queryByRole('textbox', { name: '検索するタイトル' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '本を追加' })).toBeEnabled()
     expect(screen.queryByRole('heading', { name: '登録した本' })).not.toBeInTheDocument()
+  })
+
+  test('Open Libraryの失敗時だけGoogleで補完し、出典リンクをボタンの外に表示する', async () => {
+    const coverUrl = 'https://covers.openlibrary.org/b/isbn/9784103549512-S.jpg?default=false'
+    seedBooks([{ id: 1, title: '成瀬は天下を取りにいく', author: '宮島未奈', status: 'read', rating: 3, readDate: null, coverUrl }])
+    const googleCover = { coverUrl: 'https://books.google.com/books/content?id=naruse', infoUrl: 'https://books.google.com/books?id=naruse' }
+    coverFetch.mockResolvedValue(apiResponse(googleCover))
+    await renderApp()
+    const image = screen.getByRole('img', { name: '成瀬は天下を取りにいくの書影' })
+    fireEvent.load(image)
+    expect(coverFetch).not.toHaveBeenCalled()
+    fireEvent.error(image)
+    expect(screen.getByText('書影取得中…')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('img', { name: '成瀬は天下を取りにいくの書影' })).toHaveAttribute('src', googleCover.coverUrl))
+    expect(coverFetch).toHaveBeenCalledWith('/api/book-covers/9784103549512', {})
+    expect(screen.getByRole('link', { name: 'Google Booksで本の情報を見る' })).toHaveAttribute('href', googleCover.infoUrl)
+    const attribution = screen.getByRole('link', { name: 'Google Booksで本の情報を見る' })
+    expect(within(attribution).getByRole('img', { name: 'Powered by Google' })).toBeInTheDocument()
+    expect(attribution.textContent.trim()).toBe('')
+    expect(within(screen.getByRole('button', { name: '成瀬は天下を取りにいくの詳細を開く' })).queryByRole('link')).not.toBeInTheDocument()
+    expect(apiBooks[0].coverUrl).toBe(coverUrl)
+    fireEvent.error(screen.getByRole('img', { name: '成瀬は天下を取りにいくの書影' }))
+    expect(screen.getByText('書影なし')).toBeInTheDocument()
+    expect(coverFetch).toHaveBeenCalledOnce()
+  })
+
+  test.each(['missing', 'key', 'network'])('Googleの%s時も代替表示にして、記録の操作を妨げない', async (failure) => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'unread', coverUrl: 'https://covers.openlibrary.org/b/isbn/9784101001012-S.jpg?default=false' }])
+    if (failure === 'key') coverFetch.mockResolvedValue(apiResponse({ error: 'Not configured' }, 503))
+    if (failure === 'network') coverFetch.mockRejectedValue(new Error('Offline'))
+    await renderApp()
+    showBooks('積読')
+    fireEvent.error(screen.getByRole('img', { name: '雪国の書影' }))
+    expect(await screen.findByText('書影なし')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    openBook('雪国')
+    expect(screen.getByRole('button', { name: '読了にする' })).toBeEnabled()
+    expect(screen.getByRole('textbox', { name: 'メモ（任意）' })).toBeEnabled()
+  })
+
+  test.each([null, 'https://example.com/cover.jpg'])('ISBNが判明しない書影 %sはGoogleで推測検索しない', async (coverUrl) => {
+    seedBooks([{ id: 1, title: '雪国', author: '川端康成', status: 'read', rating: 3, readDate: null, coverUrl }])
+    await renderApp()
+    if (coverUrl) fireEvent.error(screen.getByRole('img', { name: '雪国の書影' }))
+    expect(screen.getByText('書影なし')).toBeInTheDocument()
+    expect(coverFetch).not.toHaveBeenCalled()
+  })
+
+  test('補完待ちにタブを切り替えても別の本の書影に混ざらない', async () => {
+    const coverUrl = 'https://covers.openlibrary.org/b/isbn/9784101001012-S.jpg?default=false'
+    seedBooks([
+      { id: 1, title: '雪国', author: '川端康成', status: 'read', rating: 3, readDate: null, coverUrl },
+      { id: 2, title: 'こころ', author: '夏目漱石', status: 'unread', coverUrl: null },
+    ])
+    let resolve
+    coverFetch.mockImplementation(() => new Promise((done) => { resolve = done }))
+    await renderApp()
+    fireEvent.error(screen.getByRole('img', { name: '雪国の書影' }))
+    showBooks('積読')
+    await act(async () => { resolve(apiResponse({ coverUrl: 'https://books.google.com/books/content?id=yukiguni', infoUrl: 'https://books.google.com/books?id=yukiguni' })) })
+    expect(screen.getByText('こころ / 夏目漱石')).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: 'こころの書影' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Google Booksで本の情報を見る' })).not.toBeInTheDocument()
   })
 
   test('読了の評価とメモは入力を止めて500ms後にまとめて自動保存する', async () => {
@@ -1596,7 +1662,7 @@ describe('App', () => {
     const restoredImage = within(screen.getByRole('listitem')).getByRole('img', { name: '雪国の書影' })
     expect(restoredImage).toHaveAttribute('src', coverUrl)
     fireEvent.error(restoredImage)
-    expect(within(screen.getByRole('listitem')).getByText('書影なし')).toBeInTheDocument()
+    expect(await within(screen.getByRole('listitem')).findByText('書影なし')).toBeInTheDocument()
   })
 
   test('著者のない候補は行内で補えるが、キャンセルすれば登録しない', async () => {

@@ -277,6 +277,31 @@
   text-align: center;
 }
 
+.cover-attribution {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 32px;
+  margin: 0 0.75rem 0.25rem auto;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+
+.search-results .cover-attribution {
+  grid-column: 2 / -1;
+  justify-self: end;
+  margin: 0;
+}
+
+.cover-attribution img {
+  width: 62px;
+  height: 30px;
+  aspect-ratio: auto;
+  border-radius: 0;
+  background: transparent;
+}
+
 .search-results h3 {
   margin: 0;
   font-size: 1rem;
